@@ -63,7 +63,7 @@ function fieldsOf(iface: string): string[] {
 
 group('[結構] schema.sql 能被解析');
 const tables = ['trips', 'members', 'expenses', 'reservations', 'settlements', 'fx_rates',
-  'fx_exchanges'];
+  'fx_exchanges', 'push_subscriptions', 'push_notices'];
 for (const t of tables) {
   const cols = columnsOf(t);
   check(`${t} 解析出欄位 (${cols.length})`, cols.length > 2, cols.join(','));
@@ -110,6 +110,17 @@ group('[覆蓋率] 資料表的重要欄位不該在型別裡缺漏');
   const uncovered = cols.filter((c) => !fields.has(c) && c !== 'trip_id');
   check('FxExchange 型別覆蓋 fx_exchanges 所有欄位', uncovered.length === 0,
     uncovered.length ? `資料表有但型別沒有: ${uncovered.join(', ')}` : '');
+}
+
+group('[不變量] 一台裝置可以訂很多趟旅程');
+check('push_subscriptions 的唯一性是 (trip_id, endpoint)',
+  /UNIQUE\s*\(\s*trip_id\s*,\s*endpoint\s*\)/i.test(sql));
+check('endpoint 本身不是全域唯一', !/endpoint\s+TEXT[^,\n]*UNIQUE/i.test(sql));
+{
+  // PushNotice 是三張表組出來的,每個欄位要在其中一張找得到
+  const cols = new Set([...columnsOf('push_notices'), ...columnsOf('reservations'), 'trip_id']);
+  const missing = fieldsOf('PushNotice').filter((f) => !cols.has(f));
+  check('PushNotice 的欄位都查得到', missing.length === 0, missing.join(', '));
 }
 
 group('[不變量] 金額欄位一律是整數最小單位');

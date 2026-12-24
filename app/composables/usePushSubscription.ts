@@ -9,15 +9,15 @@ import type { ComputedRef, MaybeRefOrGetter, Ref } from 'vue';
  * 整條鏈路(讀過 server/utils/reminders.ts 與 app/service-worker/sw.ts 後對齊):
  *   1. 這裡拿 Notification 權限 → pushManager.subscribe() → POST /api/trips/:trip/push
  *   2. cron(每 5 分鐘)掃 reservations,到了 opens_at_utc - remind_before_min 就發「空推播」
- *   3. Service Worker 收到空推播後,自己回打 /api/trips/:trip/reservations/due 取內容
- *      —— 它是從 caches 的 'trip-ledger-meta' / '/__token' 讀 tripId 的,
- *      所以**訂閱時一定要把 tripId 寫進那個 cache**,否則推播會退回沒有店名的預設文案。
+ *   3. Service Worker 收到空推播後,用這台裝置的 endpoint 打 POST /api/push/notices 取內容
+ *
+ * 一個瀏覽器只有一個 endpoint,卻可以訂很多趟旅程,所以「有沒有訂閱」
+ * 要以伺服器上這一趟的紀錄為準(POST /api/trips/:trip/push/status)。
  *
  * 三個一定會遇到、而且不能讓畫面壞掉的現實:
  *   - iOS 只有「加到主畫面」之後才有 Push API。純 Safari 分頁裡 window.PushManager
  *     根本不存在,所以要分辨「這台不支援」和「這台只是還沒安裝」,給的指引完全不同。
- *   - 伺服器的 VAPID public key 放在 runtimeConfig(非 public),目前沒有任何端點吐出來
- *     (已確認 GET /api/trips/:trip 只回 { trip, members })。拿不到金鑰就退化成
+ *   - 伺服器的 VAPID public key 由 GET /api/vapid-key 提供。伺服器沒設定就退化成
  *     'no-server-key',畫面照樣顯示倒數,只是不推播。
  *   - 使用者可能之前按過「封鎖」。那時 requestPermission() 不會再跳窗,
  *     只能叫他去瀏覽器設定改,所以要看得出 'denied' 這個狀態。
@@ -63,14 +63,10 @@ export interface UsePushSubscription {
   refresh: () => Promise<void>;
 }
 
-/** Service Worker 讀 share tripId 的地方(見 app/service-worker/sw.ts 的 readTripId)。 */
-const TOKEN_CACHE = 'trip-ledger-meta';
-const TOKEN_CACHE_KEY = '/__token';
-
 /** navigator.serviceWorker.ready 在沒有 SW 的環境會永遠 pending,所以要自己設上限。 */
 const SW_READY_TIMEOUT_MS = 8000;
 
-/** 目前不存在;存在的話回 { publicKey } / { key } / 純字串都收。 */
+/** 回 { publicKey };沒設定推播時是空字串。 */
 const VAPID_ENDPOINT = '/api/vapid-key';
 
 function firstString(...values: unknown[]): string {
@@ -175,27 +171,10 @@ export function usePushSubscription(tripId: MaybeRefOrGetter<string>): UsePushSu
   }
 
   /**
-   * 把 share tripId 寫進 cache 給 Service Worker 讀。
-   * 寫不進去只代表推播會退回「訂位即將開放」的預設文案,不該讓訂閱本身失敗。
-   */
-  async function rememberTokenForServiceWorker(value: string): Promise<void> {
-    try {
-      const store = (globalThis as { caches?: CacheStorage }).caches;
-      if (!store || !value) return;
-      const cache = await store.open(TOKEN_CACHE);
-      await cache.put(TOKEN_CACHE_KEY, new Response(value, {
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-      }));
-    }
-    catch {
-      // 無痕模式 / 封鎖網站資料時 caches 會丟錯,忽略
-    }
-  }
-
-  /**
    * 找 VAPID public key。
    * runtimeConfig.public 先看(不用發請求);再試 /api/vapid-key。
-   * 兩邊都沒有就記成 'missing',之後不再重試,畫面改顯示「伺服器還沒設定推播」。
+   * 伺服器明確回答「沒有」才記成 'missing'(之後不再重試);
+   * 連不上只是這次拿不到,下次按按鈕再問一次。
    */
   async function resolveVapidKey(): Promise<string> {
     if (cachedKey) return cachedKey;
@@ -227,7 +206,7 @@ export function usePushSubscription(tripId: MaybeRefOrGetter<string>): UsePushSu
       }
     }
     catch {
-      // 端點不存在(404)是預期情況之一,不是要顯示給使用者的錯誤
+      return '';
     }
 
     serverKey.value = 'missing';
@@ -248,8 +227,13 @@ export function usePushSubscription(tripId: MaybeRefOrGetter<string>): UsePushSu
     }
   }
 
-  /** 這台裝置目前是不是已經訂閱了。 */
+  /** refresh 的流水號:切換旅程後才回來的舊答案要丟掉。 */
+  let refreshSeq = 0;
+
+  /** 這台裝置目前是不是已經訂閱了「這一趟」。 */
   async function refresh(): Promise<void> {
+    const seq = ++refreshSeq;
+    const trip = tripToken.value;
     detectEnvironment();
     if (!hasApi.value) {
       subscribed.value = false;
@@ -258,12 +242,19 @@ export function usePushSubscription(tripId: MaybeRefOrGetter<string>): UsePushSu
     try {
       const registration = await navigator.serviceWorker.getRegistration();
       const existing = await registration?.pushManager.getSubscription();
-      subscribed.value = !!existing && permission.value === 'granted';
-      // 訂閱是跟著裝置走的,旅程換了要讓 SW 知道現在該打哪一個 trip 的 due 清單
-      if (subscribed.value) await rememberTokenForServiceWorker(tripToken.value);
+      let registered = false;
+      if (existing && permission.value === 'granted' && trip) {
+        const res = await api.post<{ subscribed: boolean }>(
+          `/api/trips/${encodeURIComponent(trip)}/push/status`,
+          { endpoint: existing.endpoint },
+        );
+        registered = !!res?.subscribed;
+      }
+      if (seq === refreshSeq) subscribed.value = registered;
     }
     catch {
-      subscribed.value = false;
+      // 問不到就當還沒訂閱:再按一次是安全的,謊稱已訂閱會讓人錯過訂位
+      if (seq === refreshSeq) subscribed.value = false;
     }
   }
 
@@ -286,7 +277,9 @@ export function usePushSubscription(tripId: MaybeRefOrGetter<string>): UsePushSu
     if (busy.value) return false;
     error.value = '';
 
-    if (!tripToken.value) {
+    // 整個流程綁定按下按鈕當時的那一趟,中途切換旅程也不會記到別趟
+    const trip = tripToken.value;
+    if (!trip) {
       error.value = '找不到這趟旅程的代碼,請重新從分享連結進來。';
       return false;
     }
@@ -321,7 +314,9 @@ export function usePushSubscription(tripId: MaybeRefOrGetter<string>): UsePushSu
 
       if (!subscription) {
         if (!keyText) {
-          error.value = '伺服器還沒設定推播金鑰(VAPID),提醒暫時發不出來。開放時間仍會顯示倒數。';
+          error.value = serverKey.value === 'missing'
+            ? '伺服器還沒設定推播金鑰(VAPID),提醒暫時發不出來。開放時間仍會顯示倒數。'
+            : '暫時連不上伺服器,請檢查網路後再按一次。';
           return false;
         }
         subscription = await registration.pushManager.subscribe({
@@ -348,14 +343,17 @@ export function usePushSubscription(tripId: MaybeRefOrGetter<string>): UsePushSu
         return false;
       }
 
-      // server 端 ON CONFLICT(endpoint) DO NOTHING,所以重複送同一個 endpoint 是安全的
-      await api.post(`/api/trips/${encodeURIComponent(tripToken.value)}/push`, {
+      // server 端對 (trip, endpoint) 做 upsert,重複送是安全的
+      await api.post(`/api/trips/${encodeURIComponent(trip)}/push`, {
         endpoint: payload.endpoint,
         keys: { p256dh: payload.keys.p256dh, auth: payload.keys.auth },
       });
 
-      await rememberTokenForServiceWorker(tripToken.value);
-      subscribed.value = true;
+      if (trip === tripToken.value) {
+        // 比這次訂閱早發出的 refresh 不能把剛成功的狀態蓋回去
+        refreshSeq++;
+        subscribed.value = true;
+      }
       return true;
     }
     catch (e) {
@@ -371,8 +369,10 @@ export function usePushSubscription(tripId: MaybeRefOrGetter<string>): UsePushSu
     void refresh();
   });
 
-  // 換旅程(同一個畫面切 tripId)時重新確認,並更新 SW 要打的 trip
+  // 換旅程(同一個畫面切 tripId)時重新確認;上一趟的狀態不能先留在畫面上
   watch(tripToken, (value) => {
+    subscribed.value = false;
+    error.value = '';
     if (value) void refresh();
   });
 
