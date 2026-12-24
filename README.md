@@ -51,6 +51,9 @@ Nuxt 4 · TypeScript · Cloudflare Workers · D1
 - **只有刷卡加手續費** — 國外交易手續費預設 **1.5%**(Visa / MC / JCB 實務值),每筆可自訂。
   **現金預設 0%** —— 出發前在台灣換好的現金,成本在換鈔當下就固定了,再加價差是重複計價
 - **預約開放時間提醒** — 日本餐廳「每月 1 號 12:00 開放訂位」的排程推播
+  - 一台裝置可以訂閱多趟旅程,每一趟要分別開啟;同一輪到期的多筆只推一次、各顯示一則通知
+  - 暫時發送失敗下一輪重試(開放時間已過且已有裝置收到就不再重試);改了開放時間或提前分鐘數會重新提醒
+  - 開放時間沒寫時區一律當 UTC;提前分鐘數是 0 到 10080(7 天)
 - **訂位時間獨立記錄** — 「什麼時候開放搶」和「訂到哪一餐」是兩個欄位,可能差好幾個月;訂到之後打勾、時間有變可直接改
 - **免註冊協作** — 連結丟 LINE 群組,旅伴點開就能記帳
 - **旅程之間互相隔離** — 每個人只看得到自己建立的、或用分享連結進去過的旅程。
@@ -94,7 +97,7 @@ Nuxt 4 · TypeScript · Cloudflare Workers · D1
         │        一個 Cloudflare Worker                 │
         │                                              │
         │  前端    Vue 3 SPA（ssr: false）+ PWA        │
-        │  API     server/api/**   31 支端點            │
+        │  API     server/api/**   41 支端點            │
         │  排程    server/tasks/**                      │
         │            fx:sync        0 1 * * *  (UTC)   │
         │            reminders:run  */5 * * * * (UTC)  │
@@ -117,6 +120,7 @@ migrations/             既有資料庫的增量變更（見 Local Development�
   002-reservations-booked.sql
   003-settlement-rounds.sql   ★ 結算回合的 2 張表 + 3 個欄位 + 2 個索引
   004-auth.sql                ★ 存取控制的 4 張表（users / sessions / session_trips / trip_access）
+  006-push-multi-trip.sql     推播訂閱改 UNIQUE(trip_id, endpoint) + push_notices 送達紀錄
 
 app/
   pages/
@@ -135,12 +139,13 @@ app/
     plan/     ReservationCard
     ui/       AppButton · AppField · AppSheet · Money · EmptyState · LoadingBlock
   composables/  useApi · useTrip · useTripId · usePushSubscription
-  service-worker/sw.ts        自訂 SW：接收推播
+  service-worker/sw.ts        自訂 SW：接收推播,再打 POST /api/push/notices 取內容
   assets/css/main.css         設計系統（CSS 變數 + 深色模式）
 
 server/
-  api/            31 支端點：23 支在 trips/[trip]/ 底下（全部經過 requireTrip）、
-                  2 支 trips/ 列表與建立、4 支 auth/、2 支 admin/
+  api/            41 支端點：31 支在 trips/[trip]/ 底下（全部驗旅程權限）、
+                  2 支 trips/ 列表與建立、4 支 auth/、2 支 admin/、
+                  push/notices 與 vapid-key（這兩支不驗旅程權限）
     trips/[trip]/expenses/[id].patch.ts ★ 編輯支出（整筆取代，不是部分更新）
     trips/[trip]/rounds.post.ts        ★ 關閉一次結算回合
     trips/[trip]/rounds/preview.get.ts ★ 這一輪要結什麼
@@ -150,6 +155,7 @@ server/
     trips/[trip]/pot/moves.post.ts     ★ 批次投入 / 退還公費
   tasks/          fx/sync · reminders/run
   utils/          ledger ★ · settle · money · fx · push · reminders · trip · cf
+                  expense-input · reservation-input · maintenance · task-secret
 
 shared/         前後端共用：money · split（含 previewShares）· types
 test/           見 Testing
@@ -239,6 +245,17 @@ reservations            預約：opens_at_utc（何時開放搶）+ booked_for_u
 漏掉哪一條驗證,那條就等於不存在(跨旅程的成員 id、公費當個人花費的付款人、
 公費出現在分攤名單裡,三種都會靜靜把帳弄壞)。
 
+**POST / PATCH 共用 `server/utils/expense-input.ts`,壞輸入一律 `400`:**
+
+- `kind` 必填(`shared` / `personal`);`payment_method` 只能是 `cash` / `card`(省略當現金)
+- `description` 必填文字;`category` / `note` 有給就要是文字
+- `currency` 必須是支援的幣別;`amount` 換成最小單位後不能是 0(負數可以)
+- `spent_at` 必填,開頭要是真實存在的 `YYYY-MM-DD`
+- `fx_rate_override` 有給就要大於 0(幣別是本位幣時存 `null`);`fx_markup_pct` 要在 0 到 100
+- `payers` 至少一位、不能重複;**個人花費只能有一位付款人**
+- `split`:`equal` 的成員不能空、不能重複;`shares` 的份數要大於 0;
+  `exact` 的每筆金額不能是 0,正負號要和支出金額一致
+
 **匯率用新的 `currency` 與 `spent_at` 重新 snapshot。** 沿用原本那筆會少一次查詢,
 但編輯支出最常見的兩個理由就是「幣別記錯」和「日期記錯」——
 沿用等於在新的幣別上掛一個對不上任何一天的匯率,而且它不會自己修好。
@@ -248,6 +265,18 @@ reservations            預約：opens_at_utc（何時開放搶）+ booked_for_u
 前者是「什麼時候被記下來」而不是消費時間(消費時間是 `spent_at`)——
 改一個錯字就讓那筆跳到列表最上面是錯的;後者能走到 `PATCH` 就一定是 `NULL`
 或指向一個已撤銷的回合,兩種都不該被這支動到。
+
+</details>
+
+<details>
+<summary><b>推播提醒的端點</b></summary>
+
+| | |
+|---|---|
+| `GET /api/vapid-key` | `{ publicKey }`,公開、不需登入;沒設定時是空字串 |
+| `POST /api/trips/:trip/push` | 訂閱這一趟:`{ endpoint, keys: { p256dh, auth } }` → `201`。`endpoint` 要是公開網域的 `https`;同一趟重複訂閱 = 更新金鑰 |
+| `POST /api/trips/:trip/push/status` | `{ endpoint }` → `{ subscribed }`,這台裝置有沒有訂閱這一趟 |
+| `POST /api/push/notices` | `{ endpoint }` → `{ notices }`,Service Worker 收到空推播後來取內容;不驗旅程權限,`endpoint` 本身就是憑證 |
 
 </details>
 
@@ -516,7 +545,7 @@ reservations            預約：opens_at_utc（何時開放搶）+ booked_for_u
 ```sql
 expenses.fx_rate          寫入當下取到的中價（1 單位 currency = ? base_currency）
 expenses.fx_rate_date     那個匯率是哪一天的
-expenses.fx_rate_source   來源（open.er-api.com / identity / …(fallback:earliest)）
+expenses.fx_rate_source   來源（open.er-api.com / identity / …(cross:TWD) / …(fallback:earliest)）
 expenses.fx_rate_override 使用者照信用卡帳單回填的實際匯率。有值時優先
 expenses.fx_markup_pct    套在中價之上的估算加成（現金價差 / 海外刷卡手續費）
 ```
@@ -525,8 +554,15 @@ expenses.fx_markup_pct    套在中價之上的估算加成（現金價差 / 海
 補登昨天的支出用的就是昨天的匯率。這正是原 Excel 手填一個固定 `0.201` 做不到的事。
 
 ```
-有效匯率 = (fx_rate_override ?? fx_rate) × (1 + fx_markup_pct / 100)
+有 fx_rate_override 時:有效匯率 = fx_rate_override
+否則:                  有效匯率 = fx_rate × (1 + fx_markup_pct / 100)
 ```
+
+加成只套在中價上 —— 帳單回填的匯率已經含手續費,再加會重複計算。
+`fx_markup_pct` 照樣存著,清掉覆寫值之後加成就恢復。
+
+`fx_rates` 只有 `base = fxBase`(TWD)的列。本位幣不是 TWD 的旅程(例如 JPY)
+沒有直接匯率時,用**同一天**的兩筆推導交叉匯率,`fx_rate_source` 標 `(cross:TWD)`。
 
 **新增:`backfillMissingRates()`(`server/utils/fx.ts`)每次同步匯率時回頭補寫。**
 
@@ -545,6 +581,7 @@ expenses.fx_markup_pct    套在中價之上的估算加成（現金價差 / 海
 放在 `syncRates()` 裡面而不是各個呼叫端:scheduled task 走 binding、
 `/api/admin/sync-rates` 走 HTTP,兩條路都會經過 `syncRates`,只有那裡不會漏掉。
 一次上限 500 筆 —— 免費版 Workers 每次呼叫只有 10ms CPU,不要一次掃全表。
+另外只挑現在解得掉的列,每次最多查 100 種(本位幣, 幣別, 日期)組合,超出的下次再補。
 
 > [!WARNING]
 > **剩下的誠實警告:免費 API 沒有歷史匯率。**
@@ -576,7 +613,7 @@ expenses.fx_markup_pct    套在中價之上的估算加成（現金價差 / 海
 | 身分 | 怎麼進來 | 能做什麼 |
 |---|---|---|
 | owner | 登入 + `trip_access` 有紀錄 | 全部,含刪除旅程、看 share_token |
-| editor(訪客) | 持有 share_token,或這個 session 解鎖過 | 記帳、結算、改成員 —— 但不能刪除旅程 |
+| editor | 持有 share_token,或這個 session 解鎖過;已登入者會記在 `trip_access`(`role='editor'`),換裝置、重新登入仍看得到 | 記帳、結算、改成員 —— 但不能刪除旅程 |
 | 其他人 | — | `404`(不是 `403`,見下) |
 
 ### 四張表
@@ -598,6 +635,9 @@ trip_access    帳號對旅程的正式權限（owner / editor）
 3. 網址上那一段就是有效的 share_token  → 解鎖並記進 session,editor
 4. 以上皆非                            → 404
 ```
+
+第 2、3 步如果已經登入,會順便在 `trip_access` 寫一筆 `editor`(既有的列不會被蓋掉)。
+這筆目前沒有撤銷的介面。
 
 **第 4 條回 404 而不是 403** —— 回 403 等於告訴對方「這個 id 是存在的」,
 那本身就是資訊洩漏,可以拿來枚舉出哪些旅程存在。
@@ -622,8 +662,8 @@ const shareUrl = `${location.origin}/t/${route.params.trip}`
 
 ### 無主旅程
 
-權限層上線前建立的旅程沒有任何 `trip_access` 紀錄。它們仍能用 share_token 進去記帳,
-但沒有人能刪除。登入的使用者可以在旅程列表按「認領」收為己有
+權限層上線前建立的旅程沒有任何 `role='owner'` 的紀錄。它們仍能用 share_token 進去記帳,
+但沒有人能刪除。登入的使用者(包括已經是 editor 的)可以在旅程列表按「認領」收為己有、升級為 owner
 (`POST /api/trips/:trip/claim`)。
 
 > [!WARNING]
@@ -651,9 +691,10 @@ Workers 沒有原生 bcrypt/argon2,只剩 WebCrypto 的 PBKDF2。而 PBKDF2 的�
 ### 其他
 
 - **session token 存雜湊** — cookie 放原始 token,DB 只存 SHA-256。DB 外洩時拿到的東西不能直接當 cookie 用
-- **登入 / 註冊會換一組新 session** — 防 session fixation。訪客期間解鎖過的旅程會一起搬過去
+- **登入 / 註冊會換一組新 session** — 防 session fixation。訪客期間解鎖過的旅程會一起搬過去(同一帳號重新登入也是);沒登出就直接換成別的帳號則不搬
 - **email 不存在時也跑一次 PBKDF2** — 否則「查無此人」比「密碼錯」快一整個雜湊的時間,光看回應時間就能問出某個 email 有沒有註冊
 - **連續 8 次失敗鎖 15 分鐘**
+- **過期的 session 每天清一次** — 由 `fx:sync` 排程(與 `/api/admin/sync-rates`)執行
 - **`Referrer-Policy: no-referrer`** — 否則頁面上任何一個外連(例如訂位連結指向的餐廳網站)都會在 log 裡看到完整網址,也就是 share_token
 - **`X-Robots-Tag: noindex`** — 防止搜尋引擎收錄被分享到公開場合的旅程連結
 
@@ -711,6 +752,8 @@ pnpm dev              # → http://localhost:3000
 > **`db:init` 不會幫既有資料庫補欄位。** `schema.sql` 用的是
 > `CREATE TABLE IF NOT EXISTS` —— 表已經存在時它整段跳過,新加的欄位不會出現。
 > 所以加了欄位之後要跑 `pnpm db:migrate`(線上是 `pnpm db:migrate:remote`)。
+> `006` 改的是約束(推播訂閱改成 `UNIQUE(trip_id, endpoint)`、新增 `push_notices`),
+> 既有資料庫同樣要靠它;套用後會留下標記表 `schema_migration_006`。
 >
 > `scripts/migrate.mjs` 會依檔名順序套用 `migrations/*.sql`,而且**重跑是安全的** ——
 > SQLite 沒有 `ADD COLUMN IF NOT EXISTS`,已套用過的會噴 `duplicate column name`,
@@ -735,6 +778,12 @@ node scripts/import-excel.mjs http://localhost:3000
 
 實測 **40 筆支出 + 5 筆預訂全數成功**,含負數(藥妝代購扣繳 −2,062)
 與 JST→UTC 轉換(空蟬亭 12:00 JST → 03:00 UTC),總額與 Excel 摘要區完全吻合。
+
+目標站台有設 `NUXT_TASK_SECRET` 的話,要用 `TASK_SECRET=...` 帶同一個值
+(匯入前會呼叫 `/api/admin/sync-rates`)。
+
+分批匯入用 `--from` / `--until`(格式必須是 `YYYY-MM-DD`)。跑完會印出其餘範圍的指令,
+照著跑、**每條只跑一次** —— 腳本不會偵測重複。
 
 > [!IMPORTANT]
 > **「人員」欄留空 = 這筆從公費付。** 共同花費 27 筆裡有 **25 筆**是這樣。
@@ -839,7 +888,7 @@ node scripts/import-excel.mjs http://localhost:3000
   ✔ settle
   ✔ money
   ...
-全部 9 個測試檔通過。
+全部 16 個測試檔通過。
 ```
 
 </details>
@@ -861,14 +910,14 @@ node scripts/import-excel.mjs http://localhost:3000
 全部**零依賴** —— 用 `node --experimental-strip-types` 直接跑,不需要 vitest 或任何 test runner。
 
 ```bash
-pnpm test           # 9 個單元測試檔（不需要 dev server）        198 項
+pnpm test           # 16 個單元測試檔（不需要 dev server）       473 項 + fuzz
 pnpm test:api       # API 整合測試（需要 dev server）
-pnpm test:features  # 只跑公費 / 成員 / 手續費 / 訂位那一支         89 項
-pnpm test:rounds    # 只跑結算回合那一支（需要 dev server）        306 項
-pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        187 項
+pnpm test:features  # 只跑公費 / 成員 / 手續費 / 訂位那一支         143 項
+pnpm test:rounds    # 只跑結算回合那一支（需要 dev server）        406 項
+pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        263 項
 ```
 
-`pnpm test:api` 的 6 個測試檔合計 **714 項**,
+`pnpm test:api` 的 8 個測試檔合計 **1436 項**,
 全部打真實 HTTP + 真實 D1(dev 用 miniflare 的本機庫,和 wrangler 共用)。
 
 > [!TIP]
@@ -886,22 +935,29 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | 測試 | 數量 | 守什麼 |
 |---|---|---|
 | `settle.test.ts` | 17 | 結算引擎:拆分守恆、淨額歸零、環狀債務壓縮 |
-| `money.test.ts` | 28 | 金額轉換、四捨五入、幣別符號唯一性 |
+| `money.test.ts` | 51 | 金額轉換、四捨五入、幣別符號唯一性 |
 | `split-preview.test.ts` | 34 | 表單的分攤試算 —— **個人花費送出鈕被鎖死那個 bug 的回歸測試** |
 | `expense-form-reset.test.ts` | 14 | **連續記帳的欄位契約**:掃 `ExpenseForm` 的原始碼,要求每個表單 ref 要嘛被 `startNextEntry()` 清掉、要嘛在 STICKY 名單裡 —— 加了新欄位卻忘了決定就會紅 |
 | `ledger.test.ts` | 89 | **結算的數學**:子集算術會重複要錢的反例、`minCashFlow` 的單邊性、**公費永遠不在 `nets` 裡**、`deferred` 恆為空、`assertZeroSum` |
+| `fx-rates.test.ts` | 30 | 交叉匯率、backfill 只挑解得掉的列且不蓋掉既有匯率 |
+| `expense-input.test.ts` | 71 | 支出輸入驗證(POST / PATCH 共用) |
+| `reminders.test.ts` | 46 | 推播提醒:逐台重試、改期重新提醒、通知內容 |
+| `migration-006.test.ts` | 26 | `006` 套用後資料保留、可重跑 |
+| `maintenance.test.ts` | 17 | 每日排程清過期 session、管理密鑰判斷 |
+| `import-window.test.ts` | 12 | 分批匯入的窗口:每一列恰好匯一次 |
 | `sql-safety.test.ts` | 2 | **掃描原始碼**,把 SQL 插值 / 串接 / 動態子句本身當失敗 |
-| `schema-types.test.ts` | 15 | `schema.sql` ↔ `shared/types.ts` 欄位一致 |
+| `schema-types.test.ts` | 26 | `schema.sql` ↔ `shared/types.ts` 欄位一致 |
 | `cron-config.test.ts` | 8 | `nuxt.config.ts` ↔ `wrangler.jsonc` 的 cron 同步 |
-| `vue-compile.test.mjs` | 28 | 所有 SFC 實際編譯 |
+| `vue-compile.test.mjs` | 30 | 所有 SFC 實際編譯 |
 | `settle.fuzz.ts` | 20000 | 隨機案例:全部歸零、不漏帳、轉帳 ≤ n−1 筆 |
-| `api.test.ts` | 56 | 真實 HTTP + 真實 D1:驗證、結算、還款、刪除 |
-| `api.features.test.ts` | 90 | 公費收支(信封那一本獨立對帳)、成員改名/刪除防護、刷卡手續費、訂位兩個時間 |
-| `api.concurrency.test.ts` | 39 | **併發競態**:`Promise.all` 打同一組端點 —— 結算 + 標記已還款的 3ms 空窗、兩支手機同時退還公費 |
-| `api.access.test.ts` | 58 | **存取控制**:旅程之間互不可見、id 不是憑證、editor 拿不到 share_token、只有 owner 能刪、認領無主旅程、登出後看不到東西 |
-| `api.rounds.test.ts` | 394 | **結算回合的 17 組情境**:公費不會被清空、出資不均的債留在人跟人之間、吸收手動還款不吐反向轉帳、連續兩回合不互相反轉、撤銷是精確反運算且不刪手動還款、舊畫面指紋防護、蓋章的支出不准刪、幣別互相隔離、還款上限兩側都看 |
+| `api.test.ts` | 83 | 真實 HTTP + 真實 D1:驗證、結算、還款、刪除 |
+| `api.features.test.ts` | 143(有設 VAPID 時 145) | 公費收支(信封那一本獨立對帳)、成員改名/刪除防護、刷卡手續費、訂位兩個時間 |
+| `api.concurrency.test.ts` | 42 | **併發競態**:`Promise.all` 打同一組端點 —— 結算 + 標記已還款的 3ms 空窗、兩支手機同時退還公費 |
+| `api.access.test.ts` | 100 | **存取控制**:旅程之間互不可見、id 不是憑證、editor 拿不到 share_token、只有 owner 能刪、認領無主旅程、登出後看不到東西 |
+| `api.rounds.test.ts` | 406 | **結算回合的 17 組情境**:公費不會被清空、出資不均的債留在人跟人之間、吸收手動還款不吐反向轉帳、連續兩回合不互相反轉、撤銷是精確反運算且不刪手動還款、舊畫面指紋防護、蓋章的支出不准刪、幣別互相隔離、還款上限兩側都看 |
 | `api.pot.test.ts` | 249 | **公費金流逐筆改 / 刪的 10 組情境**:剩餘不可為負、被擋下來時資料庫一個字都沒動、**擋人的是 SQL 前提不是 JS 那個 if**(併發才驗得出來)、超支之後修正帳的編輯不可以被鎖死、退還走 `/settlements` 也要有資料庫層上限 |
-| `api.edit.test.ts` | 231 | **編輯支出的 12 組情境**:改文字不動到第二個欄位、`created_at` 不變、改金額三邊(payers / shares / balance)一起對、換幣別與換日期都重新 snapshot 匯率、換分攤模式沒有殘留列、**驗證失敗時整筆快照一格都沒動**、別趟的 id → 404、蓋章 → 409 撤銷後 → 200、`fx_rate_override` 沒送就是清掉 |
+| `api.edit.test.ts` | 263 | **編輯支出的 12 組情境**:改文字不動到第二個欄位、`created_at` 不變、改金額三邊(payers / shares / balance)一起對、換幣別與換日期都重新 snapshot 匯率、換分攤模式沒有殘留列、**驗證失敗時整筆快照一格都沒動**、別趟的 id → 404、蓋章 → 409 撤銷後 → 200、`fx_rate_override` 沒送就是清掉 |
+| `api.fx.test.ts` | 150 | 換匯紀錄與每人錢包 |
 
 `ledger.test.ts` 是純函式測試(不需要 dev server),`api.rounds.test.ts` 打真實 HTTP。
 兩層是刻意的:數學性質在單元層用隨機案例壓,而「錢真的有沒有寫進資料庫」
@@ -1007,22 +1063,26 @@ npx wrangler login
 npx wrangler d1 create trip-ledger     # 把回傳的 database_id 填進 wrangler.jsonc
 pnpm db:init:remote                    # 建表
 pnpm db:migrate:remote                 # 補上增量變更（is_pot / booked_for_utc /
-                                       #   settlement_rounds …）
+                                       #   settlement_rounds / 006 推播 …）
+                                       #   一定要在 pnpm deploy 之前跑,否則推播訂閱會 500
 ```
 
 設定 secrets(`runtimeConfig` 對應的環境變數名 = `NUXT_` 前綴 + 駝峰轉大寫底線):
 
 ```bash
-npx wrangler secret put NUXT_TASK_SECRET
+npx wrangler secret put NUXT_TASK_SECRET        # 必設,沒設的話線上 /api/admin/* 一律 503
 npx wrangler secret put NUXT_PUBLIC_ORIGIN      # https://trip-ledger.<你的子網域>.workers.dev
                                                 #   （第一次 deploy 完 wrangler 會印出這個位址。
                                                 #     日後綁自訂網域的話這裡要跟著改，見 wrangler.jsonc 註解）
-npx wrangler secret put NUXT_VAPID_PRIVATE_JWK  # 推播用，不做推播可跳過
-npx wrangler secret put NUXT_VAPID_PUBLIC_KEY
+npx wrangler secret put NUXT_VAPID_PRIVATE_JWK  # 推播需要這三個 VAPID secret，不做推播可跳過
+npx wrangler secret put NUXT_VAPID_PUBLIC_KEY   # 前端經由 GET /api/vapid-key 取得
 npx wrangler secret put NUXT_VAPID_SUBJECT      # mailto:you@example.com
 
 pnpm deploy
 ```
+
+沒設 VAPID 私鑰與公鑰時,提醒不會發送,也不會標記成已提醒(金鑰補上後還來得及)。
+`NUXT_TASK_SECRET` 只有本機 `pnpm dev` 可以不設;cron 走 D1 binding 時用不到它,self-fetch 後路需要。
 
 > [!IMPORTANT]
 > **`NUXT_PBKDF2_ITERATIONS` 決定了登入能不能用,部署前先讀這一段。**
@@ -1268,8 +1328,8 @@ CRUD 與 2–10 人結算是微秒級,沒問題。**不要在 Worker 裡跑 OCR*
 - 原始 Excel 40 筆支出 + 5 筆預訂全數匯入(`40 成功 / 0 失敗`、`預訂 5/5`),
   四個合計欄與 Excel 摘要區完全吻合
   (共同 台幣 45,902 / 日幣 148,863;個人 台幣 −2,062 / 日幣 99,952)
-- **198 項單元測試 + 714 項 API 整合測試 + 20,000 筆 fuzz** 全綠
-  (`pnpm test` 的 9 個測試檔全部執行完才回報,見 Bugs Fixed)
+- **473 項單元測試 + 1436 項 API 整合測試 + 20,000 筆 fuzz** 全綠
+  (`pnpm test` 的 16 個測試檔全部執行完才回報,見 Bugs Fixed)
 - 公費的不變量(剩餘 = −淨額)由兩條獨立計算路徑交叉驗證
 - **結算回合的兩個範圍**(算術 = 整趟 / 明細 = 未標記)由 `test/ledger.test.ts` 與
   `test/api.rounds.test.ts` 兩層守住,含「公費墊款後不會重複要錢」與
@@ -1309,7 +1369,7 @@ CRUD 與 2–10 人結算是微秒級,沒問題。**不要在 Worker 裡跑 OCR*
   (`85bfee59-…`),**不要再跑一次 `wrangler d1 create trip-ledger`** ——
   同名兩筆會讓 `d1 execute` 抓錯那一筆,理由見 wrangler.jsonc 的註解
 - **`pnpm build` 沒有在這一輪重跑** —— 上次成功的數字(286 kB / 98.2 kB gzip)
-  是加結算回合 UI 之前的。`vue-compile` 有實際編譯全部 28 個 SFC,
+  是加結算回合 UI 之前的。`vue-compile` 有實際編譯全部 30 個 SFC,
   所以編譯錯誤擋住了,但 bundle 大小是舊數字
 - **UI 這一輪從頭到尾沒有在瀏覽器裡開過** —— 這次沒有可用的瀏覽器工具,
   所以結算回合面板、總覽頁、公費勾選面板、金額排序、成員編輯、訂位面板
