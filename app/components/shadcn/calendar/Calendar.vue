@@ -10,7 +10,12 @@ import { CalendarCell, CalendarCellTrigger, CalendarGrid, CalendarGridBody, Cale
  * 上游版本另有「月 / 年下拉」的 layout,用的是原生 <select>。
  * 這個 App 不放原生控件,旅程日期也用左右切月就夠了,所以整段拿掉。
  */
-const props = defineProps<CalendarRootProps & { class?: HTMLAttributes["class"] }>()
+const props = withDefaults(defineProps<CalendarRootProps & { class?: HTMLAttributes["class"] }>(), {
+  // Reka 的預設是 'en' 和 "Event Date";這個 App 是繁體中文、週日排第一
+  locale: "zh-TW",
+  weekStartsOn: 0,
+  calendarLabel: "日期",
+})
 const emits = defineEmits<CalendarRootEmits>()
 
 const delegatedProps = reactiveOmit(props, "class")

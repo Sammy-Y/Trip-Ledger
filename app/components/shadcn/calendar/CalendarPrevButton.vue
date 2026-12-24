@@ -16,6 +16,7 @@ const forwardedProps = useForwardProps(delegatedProps)
 
 <template>
   <CalendarPrev
+    aria-label="上個月"
     data-slot="calendar-prev-button"
     :class="cn(
       buttonVariants({ variant: 'ghost' }),

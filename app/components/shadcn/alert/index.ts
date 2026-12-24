@@ -15,6 +15,7 @@ export const alertVariants = cva(
           "text-destructive bg-card [&>svg]:text-current *:data-[slot=alert-description]:text-destructive/90",
         warn: "border-warn/30 bg-warn/10 text-warn *:data-[slot=alert-description]:text-warn",
         credit: "border-credit/30 bg-credit/10 text-credit *:data-[slot=alert-description]:text-credit",
+        debit: "border-debit/30 bg-debit/10 text-debit *:data-[slot=alert-description]:text-debit",
       },
     },
     defaultVariants: {

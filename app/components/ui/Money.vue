@@ -9,6 +9,7 @@ import { CURRENCY_LABEL, formatMinor, formatMoney } from '~~/shared/money';
  *
  *   <UiMoney :minor="e.amount_minor" :currency="e.currency" />        ¥13,244
  *   <UiMoney :minor="net" currency="JPY" signed size="lg" />          +¥3,857(綠色)
+ *   <UiMoney :minor="total" currency="TWD" size="xl" />               頁首的大數字
  *
  * signed 的語意(分帳的核心):正數 = 應收(別人要還他,綠 --credit)、
  * 負數 = 應付(紅 --debit)、0 = 已結清(灰)。
@@ -20,7 +21,8 @@ const props = withDefaults(defineProps<{
   currency: string;
   /** true = 依正負上色並強制顯示 +/-。用在結算頁的淨額。 */
   signed?: boolean;
-  size?: 'sm' | 'md' | 'lg';
+  /** xl 給整頁最主要的那一個金額用 */
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   /** 隱藏幣別符號,只顯示數字(欄位標題已經標明幣別時用)。 */
   bare?: boolean;
   /** 在金額後面加上「日幣 / 台幣」。跨幣別混排的列表用,避免看錯。 */
@@ -49,19 +51,21 @@ const sizeClass = computed(() => ({
   sm: 'text-xs',
   md: 'text-sm',
   lg: 'text-2xl tracking-tight',
+  // 320px 上七位數也要放得進卡片,所以手機小一號
+  xl: 'text-[2rem] leading-tight tracking-tighter md:text-4xl',
 }[props.size]));
 
-/** 只出一個字重的 class,避免 font-medium / font-semibold 互相打架 */
+/** 只出一個字重的 class,避免 font-medium / font-semibold 互相打架。只有小字且不分正負時用 medium */
 const weightClass = computed(
-  () => (props.size === 'lg' || props.signed ? 'font-semibold' : 'font-medium'),
+  () => (props.size === 'sm' && !props.signed ? 'font-medium' : 'font-semibold'),
 );
 
 /** signed 才上色。0 用灰色 —— 「已結清」不該是綠的。 */
-const colorStyle = computed(() => {
+const colorClass = computed(() => {
   if (!props.signed) return undefined;
-  if (safeMinor.value > 0) return { color: 'var(--credit)' };
-  if (safeMinor.value < 0) return { color: 'var(--debit)' };
-  return { color: 'var(--text-muted)' };
+  if (safeMinor.value > 0) return 'text-credit';
+  if (safeMinor.value < 0) return 'text-debit';
+  return 'text-muted-foreground';
 });
 
 const label = computed(() => CURRENCY_LABEL[props.currency] ?? props.currency);
@@ -79,11 +83,10 @@ const ariaLabel = computed(() => {
 <template>
   <span
     class="tnum whitespace-nowrap"
-    :class="[sizeClass, weightClass]"
-    :style="colorStyle"
+    :class="[sizeClass, weightClass, colorClass]"
     :aria-label="ariaLabel"
   >{{ sign }}{{ body }}<span
     v-if="withLabel"
-    class="ml-1 text-[0.75em] font-normal text-[var(--text-muted)]"
+    class="ml-1 text-[0.75em] font-normal tracking-normal text-muted-foreground"
   >{{ label }}</span></span>
 </template>

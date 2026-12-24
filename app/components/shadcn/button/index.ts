@@ -4,6 +4,8 @@ import { cva } from "class-variance-authority"
 export { default as Button } from "./Button.vue"
 
 /*
+ * 左右內距只由 px-* 決定(不像上游另外用 has-[>svg] 改),呼叫端傳的 class 才蓋得掉。
+ *
  * 尺寸較小的按鈕看起來可以小,但點擊範圍一律撐到 44px:
  * 用一個置中的 ::after 蓋住,不影響版面。
  */
@@ -27,10 +29,10 @@ export const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        "default": "h-11 px-4 py-2 has-[>svg]:px-3",
-        "xs": `h-8 gap-1 px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3 ${hitArea}`,
-        "sm": `h-9 gap-1.5 px-3 has-[>svg]:px-2.5 ${hitArea}`,
-        "lg": "h-12 px-6 text-base has-[>svg]:px-4",
+        "default": "h-11 px-4 py-2",
+        "xs": `h-8 gap-1 px-2 text-xs [&_svg:not([class*='size-'])]:size-3 ${hitArea}`,
+        "sm": `h-9 gap-1.5 px-3 ${hitArea}`,
+        "lg": "h-12 px-6 text-base",
         "icon": "size-11",
         "icon-xs": `size-8 [&_svg:not([class*='size-'])]:size-3 ${hitArea}`,
         "icon-sm": `size-9 ${hitArea}`,

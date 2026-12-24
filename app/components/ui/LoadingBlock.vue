@@ -34,10 +34,12 @@ const items = computed(() =>
     width: WIDTHS[i % WIDTHS.length]!,
   })),
 );
+
+const BAR = 'rounded-full bg-muted motion-reduce:animate-none';
 </script>
 
 <template>
-  <div class="animate-pulse space-y-2" role="status" aria-busy="true">
+  <div class="space-y-2" role="status" aria-busy="true">
     <span class="sr-only">{{ label }}</span>
 
     <div
@@ -47,20 +49,10 @@ const items = computed(() =>
       :class="variant === 'list' ? 'card px-4 py-3.5' : 'py-1'"
     >
       <div class="min-w-0 flex-1 space-y-2">
-        <div
-          class="h-3.5 rounded-full"
-          :style="{ width: item.width, background: 'var(--bg-sunken)' }"
-        />
-        <div
-          class="h-2.5 w-1/4 rounded-full"
-          style="background: var(--bg-sunken)"
-        />
+        <ScSkeleton class="h-3.5" :class="BAR" :style="{ width: item.width }" />
+        <ScSkeleton class="h-2.5 w-1/4" :class="BAR" />
       </div>
-      <div
-        v-if="amount"
-        class="h-4 w-20 shrink-0 rounded-full"
-        style="background: var(--bg-sunken)"
-      />
+      <ScSkeleton v-if="amount" class="h-4 w-20 shrink-0" :class="BAR" />
     </div>
   </div>
 </template>

@@ -10,11 +10,16 @@
  *
  * type="number" 會 emit number(空白時 emit null),不會 emit 字串,
  * 所以拿去算合計不用再 Number() 一次。
+ *
+ * type="select" / "date" / "time" 分別是 UiAppSelect / UiDatePicker /
+ * UiTimePicker(不用原生控件);值的格式和原生的一樣。
  */
+import { parseAmount } from '@/components/shadcn/input/number';
+import { cn } from '@/lib/utils';
 const props = withDefaults(defineProps<{
   /** 欄位標籤。不給就不顯示 label(例如放在 table 裡) */
   label?: string;
-  type?: 'text' | 'number' | 'date' | 'select' | 'textarea' | 'email' | 'password';
+  type?: 'text' | 'number' | 'date' | 'time' | 'select' | 'textarea' | 'email' | 'password';
   placeholder?: string;
   /** 說明文字,顯示在欄位下方。有 error 時會被 error 蓋掉 */
   hint?: string;
@@ -22,7 +27,7 @@ const props = withDefaults(defineProps<{
   error?: string | null;
   /** type="select" 用的選項 */
   options?: Array<{ value: string | number; label: string }>;
-  /** select 的空值選項文字。不給就沒有空選項 */
+  /** select 還沒選(值對不上任何選項)時,框裡顯示的字。它不是清單裡的選項 */
   placeholderOption?: string;
   required?: boolean;
   disabled?: boolean;
@@ -38,6 +43,10 @@ const props = withDefaults(defineProps<{
   autofocus?: boolean;
   /** 金額類欄位設 true:文字靠右 + 等寬數字,欄位不會跳動 */
   numeric?: boolean;
+  /** date / time 專用:面板裡顯示「清除」 */
+  clearable?: boolean;
+  /** 沒有可見 label 時給讀螢幕的名稱(會落在控件本身) */
+  ariaLabel?: string;
 }>(), {
   label: undefined,
   type: 'text',
@@ -57,6 +66,8 @@ const props = withDefaults(defineProps<{
   autocomplete: undefined,
   autofocus: false,
   numeric: false,
+  clearable: false,
+  ariaLabel: undefined,
 });
 
 /**
@@ -67,6 +78,8 @@ const model = defineModel<T>({ required: true });
 
 const fieldId = useId();
 const describedById = computed(() => `${fieldId}-desc`);
+const labelId = computed(() => `${fieldId}-label`);
+const describedBy = computed(() => (props.error || props.hint ? describedById.value : undefined));
 
 /** 數字欄位在手機上要跳出數字鍵盤 */
 const resolvedInputmode = computed(
@@ -79,29 +92,21 @@ const resolvedInputmode = computed(
 /** 金額欄位靠右 + 等寬 */
 const alignClass = computed(() => (props.numeric || props.type === 'number' ? 'text-right tnum' : ''));
 
-const controlClass = computed(() => [
-  'field',
-  alignClass.value,
-  props.error ? 'border-[var(--debit)]' : '',
-  props.disabled ? 'opacity-50' : '',
-]);
-
-function onInput(e: Event) {
-  const el = e.target as HTMLInputElement | HTMLTextAreaElement;
-  if (props.type === 'number') {
-    // 空字串 -> null(而不是 0),表單才能區分「還沒填」和「填了 0」
-    const n = el.value === '' ? null : Number(el.value);
-    model.value = (Number.isNaN(n) ? null : n) as T;
-    return;
-  }
-  model.value = el.value as T;
+/** ScInput / ScTextarea 送出來的一律是框裡的字串 */
+function onText(value: string | number) {
+  // 空字串 -> null(而不是 0),表單才能區分「還沒填」和「填了 0」
+  model.value = (props.type === 'number' ? parseAmount(value) : value) as T;
 }
 
-/**
- * select 刻意走 v-model 而不是 :value + @change。
- * options 是非同步載入的時候(例如成員名單要等 API),v-model 的 updated hook
- * 會在 <option> 重新渲染後重新套用選取狀態;:value 不會,畫面會和資料脫鉤。
- */
+/** 三個自製控件要的字串值;null 當成沒填(原生控件本來也是這樣) */
+const stringModel = computed<string>({
+  get: () => String(model.value ?? ''),
+  set: (v) => {
+    model.value = v as T;
+  },
+});
+
+/** select 的值要保留原型別(數字還是數字) */
 const selectModel = computed<string | number>({
   get: () => (model.value ?? '') as string | number,
   set: (v) => {
@@ -110,11 +115,21 @@ const selectModel = computed<string | number>({
 });
 
 /**
+ * 點 label 時:原生輸入框瀏覽器自己會聚焦;按鈕型控件則會被「按下去」
+ * (直接彈出月曆),這裡改成只聚焦,和原生欄位的手感一致。
+ */
+function onLabelClick(event: MouseEvent) {
+  if (!['select', 'date', 'time'].includes(props.type)) return;
+  event.preventDefault();
+  focus();
+}
+
+/**
  * 讓外面可以把游標放進來(記一筆的「再記一筆」要 focus 說明欄)。
  *
- * 走 fieldId 而不是 template ref:三種控件(input / textarea / select)
- * 是三個互斥的 v-if 分支,ref 要掛三次再判斷哪個活著;而 id 本來就三個分支
- * 都綁了,查一次就好。`autofocus` prop 只在初次掛載有用,重複 focus 要靠這個。
+ * 走 fieldId 而不是 template ref:各種控件是互斥的 v-if 分支,ref 要掛好幾次
+ * 再判斷哪個活著;而 id 本來每個分支都綁了,查一次就好。
+ * `autofocus` prop 只在初次掛載有用,重複 focus 要靠這個。
  */
 function focus(): void {
   if (!import.meta.client) return;
@@ -126,55 +141,82 @@ defineExpose({ focus });
 
 <template>
   <div class="w-full">
-    <label v-if="label" :for="fieldId" class="label">
+    <ScLabel
+      v-if="label"
+      :id="labelId"
+      :for="fieldId"
+      class="mb-1.5 block leading-5 text-muted-foreground"
+      @click="onLabelClick"
+    >
       {{ label }}
-      <span v-if="required" class="ml-0.5" style="color: var(--debit)">*</span>
-    </label>
+      <span v-if="required" class="ml-0.5 text-debit">*</span>
+    </ScLabel>
 
-    <!-- select:拿掉原生箭頭自己畫,才不會在 iOS / Android 上長不一樣 -->
-    <div v-if="type === 'select'" class="relative">
-      <select
-        :id="fieldId"
-        v-model="selectModel"
-        :disabled="disabled"
-        :required="required"
-        :aria-invalid="error ? 'true' : undefined"
-        :aria-describedby="(error || hint) ? describedById : undefined"
-        :class="[...controlClass, 'appearance-none pr-10']"
-      >
-        <option v-if="placeholderOption" value="" disabled>{{ placeholderOption }}</option>
-        <option v-for="opt in options ?? []" :key="String(opt.value)" :value="opt.value">
-          {{ opt.label }}
-        </option>
-      </select>
-      <Icon
-        name="lucide:chevron-down"
-        size="18"
-        class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
-      />
-    </div>
+    <UiAppSelect
+      v-if="type === 'select'"
+      :id="fieldId"
+      v-model="selectModel"
+      :options="options"
+      :placeholder="placeholderOption ?? placeholder ?? ''"
+      :disabled="disabled"
+      :invalid="Boolean(error)"
+      :aria-label="ariaLabel"
+      :aria-required="required || undefined"
+      :aria-describedby="describedBy"
+    />
 
-    <textarea
+    <UiDatePicker
+      v-else-if="type === 'date'"
+      :id="fieldId"
+      v-model="stringModel"
+      :label-id="label ? labelId : undefined"
+      :aria-label="ariaLabel"
+      :placeholder="placeholder"
+      :disabled="disabled || readonly"
+      :invalid="Boolean(error)"
+      :clearable="clearable"
+      :min="min === undefined ? undefined : String(min)"
+      :max="max === undefined ? undefined : String(max)"
+      :aria-required="required || undefined"
+      :aria-describedby="describedBy"
+    />
+
+    <UiTimePicker
+      v-else-if="type === 'time'"
+      :id="fieldId"
+      v-model="stringModel"
+      :label-id="label ? labelId : undefined"
+      :aria-label="ariaLabel"
+      :placeholder="placeholder"
+      :disabled="disabled || readonly"
+      :invalid="Boolean(error)"
+      :clearable="clearable"
+      :aria-required="required || undefined"
+      :aria-describedby="describedBy"
+    />
+
+    <ScTextarea
       v-else-if="type === 'textarea'"
       :id="fieldId"
-      :value="model ?? ''"
+      :model-value="stringModel"
       :rows="rows"
       :placeholder="placeholder"
       :disabled="disabled"
       :readonly="readonly"
       :required="required"
       :autofocus="autofocus"
+      :aria-label="ariaLabel"
       :aria-invalid="error ? 'true' : undefined"
-      :aria-describedby="(error || hint) ? describedById : undefined"
-      :class="[...controlClass, 'py-2.5 leading-relaxed resize-y']"
-      @input="onInput"
+      :aria-describedby="describedBy"
+      :class="cn('min-h-11 resize-y py-2.5 leading-relaxed', alignClass)"
+      @update:model-value="onText"
     />
 
     <div v-else class="relative">
-      <input
+      <ScInput
         :id="fieldId"
         :type="type"
-        :value="model ?? ''"
+        :model-value="(model as string | number | null)"
         :placeholder="placeholder"
         :disabled="disabled"
         :readonly="readonly"
@@ -185,15 +227,16 @@ defineExpose({ focus });
         :max="max"
         :autocomplete="autocomplete"
         :autofocus="autofocus"
+        :aria-label="ariaLabel"
         :aria-invalid="error ? 'true' : undefined"
-        :aria-describedby="(error || hint) ? describedById : undefined"
-        :class="[...controlClass, $slots.suffix ? 'pr-14' : '']"
-        @input="onInput"
-      >
+        :aria-describedby="describedBy"
+        :class="cn(alignClass, $slots.suffix && 'pr-14')"
+        @update:model-value="onText"
+      />
       <!-- suffix slot:放幣別符號 / 單位這種東西 -->
       <div
         v-if="$slots.suffix"
-        class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-[var(--text-muted)]"
+        class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground"
       >
         <slot name="suffix" />
       </div>
@@ -202,8 +245,7 @@ defineExpose({ focus });
     <p
       v-if="error"
       :id="describedById"
-      class="mt-1.5 flex items-start gap-1 text-xs"
-      style="color: var(--debit)"
+      class="mt-1.5 flex items-start gap-1 text-xs text-debit"
     >
       <Icon name="lucide:circle-alert" size="14" class="mt-px shrink-0" />
       <span>{{ error }}</span>
@@ -211,22 +253,9 @@ defineExpose({ focus });
     <p
       v-else-if="hint"
       :id="describedById"
-      class="mt-1.5 text-xs text-[var(--text-muted)]"
+      class="mt-1.5 text-xs text-muted-foreground"
     >
       {{ hint }}
     </p>
   </div>
 </template>
-
-<style scoped>
-/* 數字欄位的上下小箭頭在記帳表單裡只會誤觸(而且和右對齊的金額擠在一起很醜),拿掉 */
-input[type='number']::-webkit-outer-spin-button,
-input[type='number']::-webkit-inner-spin-button {
-  appearance: none;
-  margin: 0;
-}
-input[type='number'] {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-</style>

@@ -18,6 +18,7 @@ const forwardedProps = useForwardProps(delegatedProps)
 <template>
   <CalendarCellTrigger
     data-slot="calendar-cell-trigger"
+    type="button"
     :class="cn(
       buttonVariants({ variant: 'ghost' }),
       // 44px 高;寬度跟著欄寬走(320px 螢幕上七欄放不下整整 44px)
@@ -30,7 +31,7 @@ const forwardedProps = useForwardProps(delegatedProps)
       // Unavailable
       'data-[unavailable]:text-destructive data-[unavailable]:line-through',
       // Outside months
-      'data-[outside-view]:text-muted-foreground',
+      'data-[outside-view]:text-muted-foreground [&[data-outside-view]:not([data-selected])]:opacity-50',
       props.class,
     )"
     v-bind="forwardedProps"

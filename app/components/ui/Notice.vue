@@ -1,0 +1,86 @@
+<script setup lang="ts">
+/**
+ * 頁面內的提示框(警告、錯誤、說明)。自動註冊名稱是 <UiNotice>。
+ *
+ * toast 一下就消失;**需要使用者讀完、或要照著做的事**用這個,留在它發生的地方。
+ * 面板(UiAppSheet)裡的錯誤一定用這個 —— toast 會被面板蓋住。
+ *
+ *   <UiNotice tone="warn" :items="problems" />
+ *   <UiNotice v-if="errorMessage" tone="debit">{{ errorMessage }}</UiNotice>
+ *   <UiNotice title="分享給旅伴">
+ *     分享連結只有旅程的擁有者拿得到。
+ *     <template #action><UiAppButton size="sm" variant="outline">知道了</UiAppButton></template>
+ *   </UiNotice>
+ *
+ * role="alert" 會打斷讀螢幕的人,所以只有 tone="debit" 或明確給 alert 時才加。
+ */
+type Tone = 'debit' | 'warn' | 'credit' | 'neutral';
+
+const props = withDefaults(defineProps<{
+  tone?: Tone;
+  /** lucide 圖示名。不給就依 tone 決定;給 false 不顯示 */
+  icon?: string | false;
+  title?: string;
+  /** 一條一條列出來(例如表單送不出去的原因)。超過一條會加項目符號 */
+  items?: string[];
+  /** 讓非 debit 的提示也用 role="alert" 播報 */
+  alert?: boolean;
+}>(), {
+  tone: 'neutral',
+  icon: undefined,
+  title: undefined,
+  items: () => [],
+  alert: false,
+});
+
+const TONES = {
+  neutral: { variant: 'default', icon: 'lucide:info' },
+  debit: { variant: 'debit', icon: 'lucide:circle-alert' },
+  warn: { variant: 'warn', icon: 'lucide:triangle-alert' },
+  credit: { variant: 'credit', icon: 'lucide:circle-check' },
+} as const;
+
+const iconName = computed(() => (
+  props.icon === false ? null : props.icon || TONES[props.tone].icon
+));
+
+/** 有色調的整塊同色;中性色有標題時內文退成次要色 */
+const bodyClass = computed(() => {
+  if (props.tone !== 'neutral') return 'text-current';
+  return props.title ? 'text-muted-foreground' : 'text-foreground';
+});
+</script>
+
+<template>
+  <!-- ScAlert 預設帶 role="alert",這裡明確覆蓋(undefined = 不加) -->
+  <ScAlert
+    :variant="TONES[tone].variant"
+    :role="tone === 'debit' || alert ? 'alert' : undefined"
+    class="flex items-start gap-2.5 px-3.5 py-3"
+  >
+    <Icon v-if="iconName" :name="iconName" size="16" class="mt-0.5 shrink-0" aria-hidden="true" />
+
+    <div class="min-w-0 flex-1 space-y-1">
+      <ScAlertTitle v-if="title" class="line-clamp-none leading-5 break-words">
+        {{ title }}
+      </ScAlertTitle>
+
+      <ScAlertDescription
+        v-if="$slots.default || items.length"
+        class="leading-relaxed break-words"
+        :class="bodyClass"
+      >
+        <slot />
+        <ul v-if="items.length" class="space-y-1" :class="{ 'list-disc pl-4': items.length > 1 }">
+          <li v-for="item in items" :key="item">
+            {{ item }}
+          </li>
+        </ul>
+      </ScAlertDescription>
+
+      <div v-if="$slots.action" class="flex flex-wrap items-center gap-2 pt-1.5 text-foreground">
+        <slot name="action" />
+      </div>
+    </div>
+  </ScAlert>
+</template>
