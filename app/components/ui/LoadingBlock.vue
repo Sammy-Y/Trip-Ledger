@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Card } from '~/components/shadcn/card';
+
 /**
  * 骨架載入。自動註冊名稱是 <UiLoadingBlock>。
  *
@@ -42,17 +44,18 @@ const BAR = 'rounded-full bg-muted motion-reduce:animate-none';
   <div class="space-y-2" role="status" aria-busy="true">
     <span class="sr-only">{{ label }}</span>
 
-    <div
+    <component
+      :is="variant === 'list' ? Card : 'div'"
       v-for="item in items"
       :key="item.key"
       class="flex items-center gap-3"
-      :class="variant === 'list' ? 'rounded-2xl border bg-card px-4 py-3.5' : 'py-1'"
+      :class="variant === 'list' ? 'px-4 py-3.5' : 'py-1'"
     >
       <div class="min-w-0 flex-1 space-y-2">
         <ScSkeleton class="h-3.5" :class="BAR" :style="{ width: item.width }" />
         <ScSkeleton class="h-2.5 w-1/4" :class="BAR" />
       </div>
       <ScSkeleton v-if="amount" class="h-4 w-20 shrink-0" :class="BAR" />
-    </div>
+    </component>
   </div>
 </template>

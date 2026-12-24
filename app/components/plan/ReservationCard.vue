@@ -220,8 +220,9 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 </script>
 
 <template>
-  <article
-    class="rounded-2xl border bg-card px-4 py-3.5"
+  <ScCard
+    as="article"
+    class="px-4 py-3.5"
     :class="[dimmed && 'opacity-60', accented && 'shadow-[inset_3px_0_0_0_var(--warn)]']"
   >
     <div class="flex items-start gap-3">
@@ -372,5 +373,5 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
         改回待訂
       </UiAppButton>
     </div>
-  </article>
+  </ScCard>
 </template>

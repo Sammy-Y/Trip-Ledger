@@ -645,7 +645,7 @@ async function confirmDeleteMove() {
         ── 目前(首屏摘要)──
         每個幣別一列:花了多少、公費還剩多少。下面每一張卡都是它的細節版。
       -->
-      <section v-if="glance.length" class="rounded-2xl border bg-card p-4">
+      <ScCard as="section" v-if="glance.length" class="p-4">
         <UiSectionHeader title="目前" />
 
         <ul class="mt-1 divide-y">
@@ -683,10 +683,10 @@ async function confirmDeleteMove() {
             <UiMoney :minor="tripTotalBase" :currency="baseCurrency" />
           </UiStatRow>
         </div>
-      </section>
+      </ScCard>
 
       <!-- ── 公費 ── -->
-      <section v-if="pot" class="rounded-2xl border bg-card p-4">
+      <ScCard as="section" v-if="pot" class="p-4">
         <div class="flex items-start gap-3">
           <UiIconTile icon="lucide:piggy-bank" size="sm" />
           <div class="min-w-0 flex-1">
@@ -881,10 +881,10 @@ async function confirmDeleteMove() {
         <UiNotice v-if="!people.length" variant="inline" tone="warn" class="mt-2">
           這趟只有公費、沒有其他成員,先去「成員」加人。
         </UiNotice>
-      </section>
+      </ScCard>
 
       <!-- 沒設公費時給一個入口,不然使用者不知道有這功能 -->
-      <section v-else class="rounded-2xl border bg-card p-4">
+      <ScCard as="section" v-else class="p-4">
         <UiSectionHeader icon="lucide:piggy-bank" title="還沒有設公費" />
         <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
           大家先各拿一筆錢出來放公費、吃飯門票直接從公費付的話,在「成員」頁建立公費,
@@ -893,7 +893,7 @@ async function confirmDeleteMove() {
         <UiAppButton variant="outline" class="mt-3" icon="lucide:users" :to="`/t/${tripId}/members`">
           去建立公費
         </UiAppButton>
-      </section>
+      </ScCard>
 
       <!--
         ── 錢包 ──
@@ -912,7 +912,7 @@ async function confirmDeleteMove() {
       />
 
       <!-- ── 這趟總花費 ── -->
-      <section class="rounded-2xl border bg-card p-4">
+      <ScCard as="section" class="p-4">
         <UiSectionHeader title="這趟總花費" />
 
         <UiEmptyState
@@ -951,10 +951,10 @@ async function confirmDeleteMove() {
             有 {{ unconvertedCount }} 筆沒有匯率可用,沒被算進換算金額裡。
           </UiNotice>
         </template>
-      </section>
+      </ScCard>
 
       <!-- ── 每人合計 ── -->
-      <section v-if="memberStats.length" class="rounded-2xl border bg-card p-4">
+      <ScCard as="section" v-if="memberStats.length" class="p-4">
         <UiSectionHeader
           title="每人合計"
           :description="`共同分攤 + 個人花費 = 這個人這趟總共花了多少(換算${CURRENCY_LABEL[baseCurrency] ?? baseCurrency},估算值)。`"
@@ -985,7 +985,7 @@ async function confirmDeleteMove() {
         <UiAppButton variant="outline" block class="mt-3" icon="lucide:scale" :to="`/t/${tripId}/settle`">
           看誰要給誰多少
         </UiAppButton>
-      </section>
+      </ScCard>
 
       <p v-if="balance?.disclaimer" class="px-1 text-xs leading-relaxed text-muted-foreground">
         {{ balance.disclaimer }}<br>

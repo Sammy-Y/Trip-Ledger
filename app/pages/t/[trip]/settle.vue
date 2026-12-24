@@ -792,9 +792,9 @@ function sectionStatus(s: CurrencySection): string {
           <UiLoadingBlock :rows="2" label="正在計算結算金額" />
           <UiLoadingBlock :rows="2" class="hidden lg:block" />
         </div>
-        <div class="rounded-2xl border bg-card p-4">
+        <ScCard class="p-4">
           <UiLoadingBlock :rows="3" variant="plain" />
-        </div>
+        </ScCard>
       </div>
     </template>
 
@@ -821,9 +821,10 @@ function sectionStatus(s: CurrencySection): string {
       </UiNotice>
 
       <!-- ───────── 總覽 ───────── -->
-      <section
+      <ScCard
+        as="section"
         v-if="allSettled"
-        class="flex flex-col items-center rounded-2xl border bg-card p-6 text-center"
+        class="flex flex-col items-center p-6 text-center"
       >
         <UiIconTile icon="lucide:check-check" tone="credit" size="lg" class="mb-3" />
         <p class="text-base font-semibold">人跟人之間已經全部結清</p>
@@ -839,9 +840,9 @@ function sectionStatus(s: CurrencySection): string {
           {{ potName }}裡如果還有現金,旅程結束到「總覽」按「退還」分回去 ——
           那一步不會出現在這頁的轉帳清單裡。
         </p>
-      </section>
+      </ScCard>
 
-      <section v-else-if="hasCurrencies" class="flex items-center gap-3.5 rounded-2xl border bg-card p-4">
+      <ScCard as="section" v-else-if="hasCurrencies" class="flex items-center gap-3.5 p-4">
         <UiIconTile icon="lucide:arrow-left-right" />
         <div class="min-w-0">
           <p class="text-sm font-semibold">
@@ -852,10 +853,10 @@ function sectionStatus(s: CurrencySection): string {
             一次結掉整輪用各幣別的「結算這一輪」;只有某個人先還了錢就按那一筆的「標記已還款」。
           </p>
         </div>
-      </section>
+      </ScCard>
 
       <!-- ───────── 還沒有共同花費 ───────── -->
-      <section v-if="!hasCurrencies" class="rounded-2xl border bg-card">
+      <ScCard as="section" v-if="!hasCurrencies">
         <UiEmptyState
           icon="lucide:scale"
           title="還沒有東西可以結算"
@@ -865,7 +866,7 @@ function sectionStatus(s: CurrencySection): string {
             記一筆共同花費
           </UiAppButton>
         </UiEmptyState>
-      </section>
+      </ScCard>
 
       <!-- ───────── 逐幣別區塊 ───────── -->
       <section
@@ -912,14 +913,14 @@ function sectionStatus(s: CurrencySection): string {
           />
         </div>
         <!-- 只有部分幣別結清時才提示;全部結清時上面的總覽已經講過了,不要重複三次 -->
-        <div v-else-if="!allSettled" class="rounded-2xl border bg-card">
+        <ScCard v-else-if="!allSettled">
           <UiEmptyState
             dense
             icon="lucide:circle-check"
             title="人跟人之間不用轉帳"
             :description="noTransferHint(s)"
           />
-        </div>
+        </ScCard>
 
         <p v-if="s.transfers.length && balanceStale" class="px-1 text-xs leading-relaxed text-warn">
           這些是舊的數字,「標記已還款」先停用 —— 按右上角的「重新計算」,成功後才能按。
@@ -930,7 +931,7 @@ function sectionStatus(s: CurrencySection): string {
         </p>
 
         <!-- 每人淨額 -->
-        <div v-if="s.nets.length || s.settledNames.length" class="overflow-hidden rounded-2xl border bg-card">
+        <ScCard v-if="s.nets.length || s.settledNames.length" class="overflow-hidden">
           <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-b px-4 py-2.5">
             <UiSectionHeader as="h4" size="xs" tone="default" title="每人淨額" />
             <p class="text-[0.6875rem] text-muted-foreground">
@@ -1003,7 +1004,7 @@ function sectionStatus(s: CurrencySection): string {
               </span>
             </p>
           </div>
-        </div>
+        </ScCard>
 
         <!-- ── 本次要結算(明細 → 結果 → 結算)── -->
         <UiNotice v-if="previewError && s.preview" variant="inline" tone="warn" class="px-1">
@@ -1064,7 +1065,7 @@ function sectionStatus(s: CurrencySection): string {
         <UiSectionHeader as="h3" title="每人這趟花費" :description="`換算成${baseLabel}的估算值`" />
 
         <!-- 全隊合計。共同 + 個人 = 這趟總支出 -->
-        <div class="rounded-2xl border bg-card p-4">
+        <ScCard class="p-4">
           <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <p class="text-xs text-muted-foreground">這趟總支出(全員)</p>
             <UiMoney :minor="grandTotals.total" :currency="baseCurrency" size="lg" class="ml-auto" />
@@ -1077,14 +1078,14 @@ function sectionStatus(s: CurrencySection): string {
               <UiMoney :minor="grandTotals.personal" :currency="baseCurrency" />
             </UiStatRow>
           </div>
-        </div>
+        </ScCard>
 
         <UiNotice v-if="grandTotals.unconverted > 0" variant="inline" tone="warn">
           有 <span class="tnum">{{ grandTotals.unconverted }}</span> 筆沒有匯率無法換算,
           沒有計入下面的{{ baseLabel }}合計。上面各幣別的結算金額不受影響。
         </UiNotice>
 
-        <div class="overflow-hidden rounded-2xl border bg-card">
+        <ScCard class="overflow-hidden">
           <!-- md 以上是表格,欄名放這裡;手機每個數字自己帶標籤 -->
           <div class="hidden border-b bg-muted text-xs font-semibold md:grid md:grid-cols-[minmax(0,1fr)_repeat(3,6rem)] md:items-center md:gap-3 md:px-4 md:py-2.5">
             <span>成員</span>
@@ -1135,7 +1136,7 @@ function sectionStatus(s: CurrencySection): string {
               </div>
             </div>
           </div>
-        </div>
+        </ScCard>
 
         <p class="px-1 text-xs leading-relaxed text-muted-foreground">
           「我合計」= 共同花費裡我該分攤的 + 我自己的個人花費。這是換算成{{ baseLabel }}後的估算,
@@ -1144,7 +1145,7 @@ function sectionStatus(s: CurrencySection): string {
       </section>
 
       <!-- ───────── 這些數字怎麼來的(必須顯示) ───────── -->
-      <section class="rounded-2xl border bg-card p-4">
+      <ScCard as="section" class="p-4">
         <UiSectionHeader as="h3" icon="lucide:info" title="關於這些數字" />
         <ul class="mt-2.5 space-y-2 text-xs leading-relaxed text-muted-foreground">
           <li>{{ balance.disclaimer }}</li>
@@ -1180,7 +1181,7 @@ function sectionStatus(s: CurrencySection): string {
         <p class="mt-3 border-t pt-3 text-[0.6875rem] leading-relaxed text-muted-foreground">
           {{ balance.rate_attribution }}
         </p>
-      </section>
+      </ScCard>
     </template>
 
     <!-- 和歷史一樣放在 balance 的 v-if 之外:算不出淨額時還是要能取消按錯的還款 -->
@@ -1219,14 +1220,14 @@ function sectionStatus(s: CurrencySection): string {
         </template>
       </UiNotice>
 
-      <div v-else-if="!rounds.length" class="rounded-2xl border bg-card">
+      <ScCard v-else-if="!rounds.length">
         <UiEmptyState
           dense
           icon="lucide:history"
           title="還沒有結算過"
           description="每天晚上(或旅程結束)按一次「結算這一輪」,這裡就會留下那一次列入了哪些明細、誰給誰多少。之後有人問起就答得出來。"
         />
-      </div>
+      </ScCard>
 
       <template v-else>
         <p class="px-1 text-xs leading-relaxed text-muted-foreground">

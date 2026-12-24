@@ -175,7 +175,7 @@ const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; te
 </script>
 
 <template>
-  <section class="rounded-2xl border bg-card p-4">
+  <ScCard as="section" class="p-4">
     <UiSectionHeader
       class="mb-3"
       size="sm"
@@ -284,5 +284,5 @@ const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; te
         </UiAppButton>
       </template>
     </div>
-  </section>
+  </ScCard>
 </template>

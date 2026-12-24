@@ -537,7 +537,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
     </header>
 
     <!-- ───────── 推播提醒 ───────── -->
-    <section class="mb-4 rounded-2xl border bg-card p-4">
+    <ScCard as="section" class="mb-4 p-4">
       <div class="flex items-start gap-3">
         <!-- key:@nuxt/icon 在圖示載完前換名字,會把舊圖寫進新名字的 CSS(整頁的鈴鐺都變成斜線) -->
         <UiIconTile :key="pushUi.icon" :icon="pushUi.icon" :tone="pushUi.tone" size="sm" />
@@ -579,7 +579,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
           </UiNotice>
         </div>
       </div>
-    </section>
+    </ScCard>
 
     <!-- ───────── 新增 + 顯示時區 ───────── -->
     <div class="mb-4 flex flex-wrap items-center gap-2">
@@ -612,7 +612,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
     <UiLoadingBlock v-if="loading" :rows="3" label="預約清單載入中" />
 
     <!-- 載入失敗時不說「還沒有」:使用者會以為資料不見了 -->
-    <div v-else-if="!hasAny && !loadError" class="rounded-2xl border bg-card">
+    <ScCard v-else-if="!hasAny && !loadError">
       <UiEmptyState
         icon="lucide:calendar-clock"
         title="還沒有要搶的預約"
@@ -622,7 +622,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
           新增第一筆預約
         </UiAppButton>
       </UiEmptyState>
-    </div>
+    </ScCard>
 
     <div v-else-if="hasAny" class="flex flex-col gap-6">
       <section v-if="openNow.length">

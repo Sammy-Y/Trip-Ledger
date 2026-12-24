@@ -41,7 +41,7 @@ const summary = computed(
 </script>
 
 <template>
-  <article class="flex flex-col rounded-2xl border bg-card p-4" :aria-label="summary">
+  <ScCard as="article" class="flex flex-col p-4" :aria-label="summary">
     <!-- 誰給誰。付款方紅(應付)、收款方綠(應收),和下面每人淨額的顏色語意一致 -->
     <div class="flex items-center gap-2">
       <div class="flex min-w-0 flex-1 items-center gap-2.5">
@@ -81,5 +81,5 @@ const summary = computed(
     >
       標記已還款
     </UiAppButton>
-  </article>
+  </ScCard>
 </template>

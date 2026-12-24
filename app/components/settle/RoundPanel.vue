@@ -77,7 +77,7 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
 </script>
 
 <template>
-  <section class="overflow-hidden rounded-2xl border bg-card" :aria-label="`${label}本次要結算`">
+  <ScCard as="section" class="overflow-hidden" :aria-label="`${label}本次要結算`">
     <header class="border-b px-4 py-3">
       <!-- 沒東西可結的時候不要宣告「會是第 N 次」—— 那一輪根本不會發生 -->
       <UiSectionHeader
@@ -198,5 +198,5 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
         </p>
       </div>
     </div>
-  </section>
+  </ScCard>
 </template>

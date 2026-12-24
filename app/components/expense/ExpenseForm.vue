@@ -628,7 +628,7 @@ watch(() => props.initial, (src) => {
     />
 
     <!-- 金額:櫃檯前最確定的一個數字,放最前面、字最大 -->
-    <div class="rounded-2xl border bg-card p-4">
+    <ScCard class="p-4">
       <div class="mb-2 flex items-center justify-between gap-3">
         <ScLabel :for="amountId" class="leading-5 text-muted-foreground">
           金額 <span class="text-debit">*</span>
@@ -653,10 +653,10 @@ watch(() => props.initial, (src) => {
           @update:model-value="amountInput = parseAmount($event)"
         />
       </div>
-    </div>
+    </ScCard>
 
     <!-- ── 公費:一鍵套用「公費付錢、全員均分」 ── -->
-    <div v-if="kind === 'shared' && pot" class="rounded-2xl border bg-card px-4 py-2">
+    <ScCard v-if="kind === 'shared' && pot" class="px-4 py-2">
       <UiToggleRow
         v-model="fromPot"
         :label="`這筆從${pot.name}付`"
@@ -674,7 +674,7 @@ watch(() => props.initial, (src) => {
         付款人與分攤已鎖定。{{ pot.name }}本身不分攤 ——
         它是出錢的一方,剩多少會在「總覽」算出來。
       </UiNotice>
-    </div>
+    </ScCard>
 
     <ExpensePayerEditor
       v-if="!fromPot"
@@ -683,7 +683,7 @@ watch(() => props.initial, (src) => {
       :single-only="kind === 'personal'"
       :title="kind === 'personal' ? '這筆是誰花的' : undefined" />
 
-    <div class="space-y-4 rounded-2xl border bg-card p-4">
+    <ScCard class="space-y-4 p-4">
       <UiAppField
         v-model="description" label="說明(選填)"
         placeholder="例如:3/8 吃飯" />
@@ -704,10 +704,10 @@ watch(() => props.initial, (src) => {
         </div>
         <UiAppField v-model="category" aria-label="分類" placeholder="餐飲 / 交通 / 購物(選填)" />
       </UiFieldGroup>
-    </div>
+    </ScCard>
 
     <!-- 日期・付款方式收成一列:摘要一直看得到日期,記錯天才會發現 -->
-    <div class="rounded-2xl border bg-card">
+    <ScCard>
       <UiDisclosure v-model:open="detailsOpen" trigger-class="min-h-12 px-4" content-class="space-y-4 px-4 pb-4">
         <template #trigger>
           <Icon name="lucide:calendar" size="16" class="shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -789,7 +789,7 @@ watch(() => props.initial, (src) => {
           </p>
         </UiFieldGroup>
       </UiDisclosure>
-    </div>
+    </ScCard>
 
     <ExpenseSplitEditor
       v-if="kind === 'shared' && !fromPot"
@@ -803,17 +803,17 @@ watch(() => props.initial, (src) => {
     </UiNotice>
 
     <!-- 公費模式:不給編輯,但要看得到結果,不然是黑箱 -->
-    <div v-else-if="fromPot" class="rounded-2xl border bg-card p-4">
+    <ScCard v-else-if="fromPot" class="p-4">
       <UiSectionHeader size="sm" title="每人分攤" />
       <ul class="mt-2">
         <UiStatRow v-for="m in people" :key="m.id" as="li" :label="m.name">
           <UiMoney :minor="splitPreview[m.id] ?? 0" :currency="currency" size="sm" />
         </UiStatRow>
       </ul>
-    </div>
+    </ScCard>
 
     <!-- 進階:匯率覆寫。收合起來,因為多數時候不需要 -->
-    <div v-if="isForeign" class="rounded-2xl border bg-card">
+    <ScCard v-if="isForeign">
       <UiDisclosure v-model:open="showAdvanced" title="進階:自訂匯率" trigger-class="min-h-12 px-4" content-class="space-y-2 px-4 pb-4">
         <UiAppField
           v-model="fxOverride" type="number" step="0.000001"
@@ -823,7 +823,7 @@ watch(() => props.initial, (src) => {
           收到信用卡帳單後,可以用帳單上的實際匯率回填,這筆的換算金額就會精準。
         </p>
       </UiDisclosure>
-    </div>
+    </ScCard>
 
     <UiAppField v-model="note" label="備註" type="textarea" placeholder="選填" />
 

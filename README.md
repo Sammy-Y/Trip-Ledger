@@ -1076,6 +1076,7 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | 留在畫面上的提示 | `UiNotice` |
 | 區塊標題、「名稱 + 金額」的一列 | `UiSectionHeader`、`UiStatRow` |
 | 頭像、圖示色塊、金額 | `UiPersonAvatar`、`UiIconTile`、`UiMoney` |
+| 卡片 | `<ScCard>`(只有外框,padding 自己給;`as` 指定標籤) |
 | 空狀態、骨架 | `UiEmptyState`、`UiLoadingBlock` |
 | 筆數、分類標籤 | `<ScBadge variant="neutral">` |
 

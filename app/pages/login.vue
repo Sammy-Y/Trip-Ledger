@@ -67,7 +67,7 @@ function switchMode() {
         </p>
       </div>
 
-      <form class="space-y-4 rounded-2xl border bg-card p-5" @submit.prevent="submit">
+      <ScCard as="form" class="space-y-4 p-5" @submit.prevent="submit">
         <UiAppField
           v-model="form.email" label="Email" type="email"
           placeholder="you@example.com" autocomplete="email" required autofocus />
@@ -88,7 +88,7 @@ function switchMode() {
         <UiAppButton type="submit" variant="primary" block :loading="busy" :disabled="!canSubmit">
           {{ title }}
         </UiAppButton>
-      </form>
+      </ScCard>
 
       <div class="space-y-1 text-center text-sm">
         <p>

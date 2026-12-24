@@ -238,7 +238,7 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <section class="rounded-2xl border bg-card p-4">
+  <ScCard as="section" class="p-4">
     <div class="flex items-start gap-3">
       <UiIconTile icon="lucide:wallet" size="sm" />
       <div class="min-w-0 flex-1">
@@ -451,5 +451,5 @@ async function confirmDelete() {
         </p>
       </template>
     </UiConfirmSheet>
-  </section>
+  </ScCard>
 </template>

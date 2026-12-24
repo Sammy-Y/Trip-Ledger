@@ -168,7 +168,7 @@ async function shareList(): Promise<void> {
 </script>
 
 <template>
-  <article class="overflow-hidden rounded-2xl border bg-card">
+  <ScCard as="article" class="overflow-hidden">
     <!-- ── 標頭:整條可點,展開當時的明細 ── -->
     <UiDisclosure
       as="h4"
@@ -330,5 +330,5 @@ async function shareList(): Promise<void> {
         </div>
       </template>
     </UiDisclosure>
-  </article>
+  </ScCard>
 </template>

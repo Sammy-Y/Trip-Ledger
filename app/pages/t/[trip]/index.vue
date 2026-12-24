@@ -244,7 +244,7 @@ const byAmount = computed(() => sortKey.value !== 'date');
 
 /** 幣別的排序權重:本位幣優先,其餘按代碼 */
 function currencyRank(cur: string): string {
-  return cur === baseCurrency.value ? ` ${cur}` : cur;
+  return cur === baseCurrency.value ? `\0${cur}` : cur;
 }
 
 const sortedList = computed<Expense[]>(() => {
@@ -573,7 +573,7 @@ async function confirmDelete(): Promise<void> {
 <template>
   <div>
     <!-- ═════════ 頂部摘要卡 ═════════ -->
-    <section v-if="showSummary" class="mb-4 rounded-2xl border bg-card p-4 md:p-5">
+    <ScCard as="section" v-if="showSummary" class="mb-4 p-4 md:p-5">
       <div class="mb-3.5 flex items-baseline justify-between gap-3">
         <h2 class="text-sm font-semibold">這趟花費</h2>
         <p v-if="totalCount" class="text-xs text-muted-foreground">
@@ -673,7 +673,7 @@ async function confirmDelete(): Promise<void> {
           </div>
         </UiDisclosure>
       </template>
-    </section>
+    </ScCard>
 
     <!-- ═════════ 雙軌 Tab ═════════ -->
     <ScTabs v-model="tab" class="gap-3">
@@ -694,19 +694,19 @@ async function confirmDelete(): Promise<void> {
         class="rounded-2xl focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <!-- 錯誤 -->
-        <div v-if="listError" class="rounded-2xl border bg-card p-5 text-center">
+        <ScCard v-if="listError" class="p-5 text-center">
           <Icon name="lucide:cloud-off" size="22" class="mb-2 text-muted-foreground" />
           <p class="text-sm text-debit" role="alert">{{ listError }}</p>
           <UiAppButton variant="outline" icon="lucide:rotate-cw" class="mt-3" @click="retry()">
             重新載入
           </UiAppButton>
-        </div>
+        </ScCard>
 
         <!-- 載入中 -->
         <UiLoadingBlock v-else-if="listLoading" :rows="5" label="正在載入花費" />
 
         <!-- 整趟都還沒有資料 -->
-        <div v-else-if="!totalCount" class="rounded-2xl border bg-card">
+        <ScCard v-else-if="!totalCount">
           <UiEmptyState
             icon="lucide:receipt"
             title="這趟還沒有任何花費"
@@ -717,10 +717,10 @@ async function confirmDelete(): Promise<void> {
               先確認成員
             </UiAppButton>
           </UiEmptyState>
-        </div>
+        </ScCard>
 
         <!-- 這一軌是空的,但另一軌有資料 -->
-        <div v-else-if="!activeList.length" class="rounded-2xl border bg-card">
+        <ScCard v-else-if="!activeList.length">
           <UiEmptyState
             dense
             :icon="tab === 'shared' ? 'lucide:users' : 'lucide:user'"
@@ -731,7 +731,7 @@ async function confirmDelete(): Promise<void> {
           >
             <UiAppButton variant="outline" :to="`/t/${tripId}/new`" icon="lucide:plus">記一筆</UiAppButton>
           </UiEmptyState>
-        </div>
+        </ScCard>
 
         <!-- 有資料:按日期分組,每天可收合 -->
         <div v-else class="flex flex-col gap-3">
@@ -767,12 +767,12 @@ async function confirmDelete(): Promise<void> {
           </div>
 
           <!-- 篩到沒東西時要講清楚是篩選造成的,不要讓人以為資料不見了 -->
-          <div v-if="!sortedList.length" class="rounded-2xl border bg-card px-4 py-8 text-center">
+          <ScCard v-if="!sortedList.length" class="px-4 py-8 text-center">
             <p class="text-sm text-muted-foreground">這個條件下沒有支出。</p>
             <UiAppButton variant="outline" size="sm" icon="lucide:x" class="mt-3" @click="clearFilters">
               清除篩選
             </UiAppButton>
-          </div>
+          </ScCard>
 
           <!-- ── 金額排序:平鋪,按幣別分段 ── -->
           <template v-else-if="byAmount">
@@ -783,7 +783,7 @@ async function confirmDelete(): Promise<void> {
                 <span class="flex-1" />
                 <span class="tnum text-[0.6875rem]">{{ formatMoney(group.minor, group.currency) }}</span>
               </h3>
-              <ul class="divide-y overflow-hidden rounded-2xl border bg-card">
+              <ScCard as="ul" class="divide-y overflow-hidden">
                 <li v-for="expense in group.items" :key="expense.id">
                   <ExpenseRow
                     :expense="expense"
@@ -813,7 +813,7 @@ async function confirmDelete(): Promise<void> {
                     </div>
                   </Transition>
                 </li>
-              </ul>
+              </ScCard>
             </section>
             <p class="px-1 text-[0.6875rem] leading-relaxed text-muted-foreground">
               金額排序在同一幣別內進行 —— 日幣和台幣的數字沒有可比性,不會混在一起排。
@@ -847,7 +847,7 @@ async function confirmDelete(): Promise<void> {
                   </span>
                 </template>
 
-                <ul class="divide-y overflow-hidden rounded-2xl border bg-card">
+                <ScCard as="ul" class="divide-y overflow-hidden">
                   <li v-for="expense in group.items" :key="expense.id">
                     <ExpenseRow
                       :expense="expense"
@@ -877,7 +877,7 @@ async function confirmDelete(): Promise<void> {
                       </div>
                     </Transition>
                   </li>
-                </ul>
+                </ScCard>
               </UiDisclosure>
             </section>
           </template>

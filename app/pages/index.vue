@@ -281,7 +281,7 @@ function subtitle(t: TripRow): string {
 
     <ul v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
       <li v-for="t in trips" :key="t.id">
-        <div class="flex h-full items-center gap-3 rounded-2xl border bg-card p-4">
+        <ScCard class="flex h-full items-center gap-3 p-4">
           <NuxtLink
             :to="`/t/${t.id}`"
             class="flex min-w-0 flex-1 items-center gap-3 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
@@ -313,7 +313,7 @@ function subtitle(t: TripRow): string {
             :aria-label="`刪除 ${t.name}`"
             @click="askRemove(t)"
           />
-        </div>
+        </ScCard>
       </li>
     </ul>
 

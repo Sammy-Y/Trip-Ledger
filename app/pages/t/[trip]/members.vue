@@ -157,12 +157,12 @@ async function copyLink() {
       </UiAppButton>
     </UiEmptyState>
 
-    <div v-else-if="firstLoad" class="rounded-2xl border bg-card p-4">
+    <ScCard v-else-if="firstLoad" class="p-4">
       <UiLoadingBlock :rows="3" variant="plain" :amount="false" label="成員載入中" />
-    </div>
+    </ScCard>
 
     <template v-else>
-      <div class="rounded-2xl border bg-card p-4">
+      <ScCard class="p-4">
         <ul v-if="members.length" class="divide-y">
           <li v-for="m in members" :key="m.id" class="flex items-center gap-2 py-2.5">
             <UiPersonAvatar :name="m.name" :pot="!!m.is_pot" size="lg" class="mr-1" />
@@ -224,10 +224,10 @@ async function copyLink() {
           已經有支出、還款或換匯紀錄的成員不能刪除 —— 那會讓分攤金額對不上、結算算錯。
           名字打錯的話用改名就好,改了之後所有既有紀錄都會跟著顯示新名字。
         </p>
-      </div>
+      </ScCard>
 
       <!-- ── 公費 ── -->
-      <div class="space-y-3 rounded-2xl border bg-card p-4">
+      <ScCard class="space-y-3 p-4">
         <div>
           <UiSectionHeader title="公費" icon="lucide:piggy-bank" />
           <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
@@ -259,10 +259,10 @@ async function copyLink() {
         <UiNotice v-else-if="!people.length" variant="inline" tone="warn">
           目前只有公費、沒有其他成員 —— 先加人,公費的支出才有人可以分攤。
         </UiNotice>
-      </div>
+      </ScCard>
 
       <!-- 這是這個產品降低協作門檻的核心設計,文案要把它講出來 -->
-      <div v-if="shareUrl" class="space-y-3 rounded-2xl border bg-card p-4">
+      <ScCard v-if="shareUrl" class="space-y-3 p-4">
         <div>
           <UiSectionHeader title="分享給旅伴" />
           <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
@@ -284,27 +284,27 @@ async function copyLink() {
             {{ copied ? '已複製' : '複製' }}
           </UiAppButton>
         </div>
-      </div>
+      </ScCard>
 
       <!--
         拿不到 share_token 的情況有兩種,訊息要分開講,
         否則使用者會以為是壞掉了。
       -->
-      <div v-else-if="orphan" class="rounded-2xl border bg-card p-4 text-sm">
+      <ScCard v-else-if="orphan" class="p-4 text-sm">
         <UiSectionHeader title="分享給旅伴" />
         <p class="mt-1 text-muted-foreground">
           這趟旅程還沒有擁有者。
           <NuxtLink to="/" class="font-medium text-foreground underline underline-offset-4">回到旅程列表認領</NuxtLink>
           之後就能拿到分享連結。
         </p>
-      </div>
+      </ScCard>
 
-      <div v-else-if="!isOwner" class="rounded-2xl border bg-card p-4 text-sm">
+      <ScCard v-else-if="!isOwner" class="p-4 text-sm">
         <UiSectionHeader title="分享給旅伴" />
         <p class="mt-1 text-muted-foreground">
           分享連結只有旅程的擁有者拿得到。你可以請對方再分享一次給新的旅伴。
         </p>
-      </div>
+      </ScCard>
     </template>
 
     <UiConfirmSheet

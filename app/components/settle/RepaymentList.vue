@@ -70,7 +70,7 @@ const rows = computed(() => props.settlements.map((s) => {
       </template>
     </UiNotice>
 
-    <div v-if="rows.length" class="overflow-hidden rounded-2xl border bg-card">
+    <ScCard v-if="rows.length" class="overflow-hidden">
       <UiDisclosure
         v-model:open="open"
         as="h3"
@@ -113,6 +113,6 @@ const rows = computed(() => props.settlements.map((s) => {
           </li>
         </ul>
       </UiDisclosure>
-    </div>
+    </ScCard>
   </section>
 </template>
