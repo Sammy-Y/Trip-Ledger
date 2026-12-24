@@ -41,6 +41,15 @@ function notFound() {
 
 type TripRow = Trip & { share_token: string };
 
+/** 已登入的旅伴記在帳號上。DO NOTHING:既有的列(尤其 owner)絕不能被蓋成 editor。 */
+async function rememberEditor(dbh: D1Database, tripId: string, session: SessionInfo) {
+  if (!session.userId) return;
+  await dbh.prepare(
+    `INSERT INTO trip_access (trip_id, user_id, role) VALUES (?,?,'editor')
+     ON CONFLICT (trip_id, user_id) DO NOTHING`,
+  ).bind(tripId, session.userId).run();
+}
+
 /**
  * 解析這次請求對某趟旅程有什麼權限。
  *
@@ -49,6 +58,10 @@ type TripRow = Trip & { share_token: string };
  *   2. session 之前用 share_token 解鎖過   → editor
  *   3. 網址上那一段就是有效的 share_token  → 解鎖並記進 session,editor
  *   4. 以上皆非                            → 404
+ *
+ * 2、3 兩條走到時如果已登入,會順便在 trip_access 記一筆 editor ——
+ * session 一登出就沒了,不記在帳號上的話旅伴換裝置後旅程就從列表消失。
+ * 所以「有沒有擁有者」一律只數 role = 'owner',不能數 trip_access 的列數。
  *
  * 關鍵在第 4 條與 id 的關係:**光知道 trip id 不再等於有權限。**
  * 舊版是 `WHERE share_token = ?1 OR id = ?1` 就放行,而當時
@@ -72,7 +85,7 @@ export async function resolveTripAccess(event: H3Event, dbh: D1Database): Promis
 
   // 無主旅程要讓 UI 知道,才能顯示「認領」。一趟一次查詢,不算貴。
   const owners = await dbh.prepare(
-    `SELECT COUNT(*) AS n FROM trip_access WHERE trip_id = ?`,
+    `SELECT COUNT(*) AS n FROM trip_access WHERE trip_id = ? AND role = 'owner'`,
   ).bind(row.id).first<{ n: number }>();
   const orphan = (owners?.n ?? 0) === 0;
 
@@ -99,7 +112,10 @@ export async function resolveTripAccess(event: H3Event, dbh: D1Database): Promis
     const unlocked = await dbh.prepare(
       `SELECT 1 AS ok FROM session_trips WHERE session_id = ? AND trip_id = ?`,
     ).bind(existing.id, row.id).first<{ ok: number }>();
-    if (unlocked) return grant('editor', existing);
+    if (unlocked) {
+      await rememberEditor(dbh, row.id, existing);
+      return grant('editor', existing);
+    }
   }
 
   // 3. 網址帶的是 share_token —— 持有 token 本身就是憑證。
@@ -110,6 +126,7 @@ export async function resolveTripAccess(event: H3Event, dbh: D1Database): Promis
       `INSERT INTO session_trips (session_id, trip_id) VALUES (?,?)
        ON CONFLICT (session_id, trip_id) DO NOTHING`,
     ).bind(session.id, row.id).run();
+    await rememberEditor(dbh, row.id, session);
     return grant('editor', session);
   }
 

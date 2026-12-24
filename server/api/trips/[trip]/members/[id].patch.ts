@@ -52,15 +52,19 @@ export default defineEventHandler(async (event) => {
          (SELECT COUNT(*) FROM expense_shares s JOIN expenses e ON e.id = s.expense_id
            WHERE e.trip_id = ?1 AND s.member_id = ?2) AS owed,
          (SELECT COUNT(*) FROM settlements
-           WHERE trip_id = ?1 AND (from_member = ?2 OR to_member = ?2)) AS moves`,
-    ).bind(trip.id, memberId).first<{ paid: number; owed: number; moves: number }>();
+           WHERE trip_id = ?1 AND (from_member = ?2 OR to_member = ?2)) AS moves,
+         (SELECT COUNT(*) FROM fx_exchanges
+           WHERE trip_id = ?1 AND member_id = ?2) AS exchanges`,
+    ).bind(trip.id, memberId).first<{ paid: number; owed: number; moves: number; exchanges: number }>();
 
-    const total = (used?.paid ?? 0) + (used?.owed ?? 0) + (used?.moves ?? 0);
+    // 換匯也算:公費不能換匯(見 fx/exchanges.post.ts),改身分不能繞出那個狀態。
+    const total = (used?.paid ?? 0) + (used?.owed ?? 0) + (used?.moves ?? 0) + (used?.exchanges ?? 0);
     if (total > 0) {
       const parts = [
         used?.paid ? `付款 ${used.paid} 筆` : null,
         used?.owed ? `分攤 ${used.owed} 筆` : null,
         used?.moves ? `金流 ${used.moves} 筆` : null,
+        used?.exchanges ? `換匯 ${used.exchanges} 筆` : null,
       ].filter(Boolean).join('、');
       throw createError({
         statusCode: 409,

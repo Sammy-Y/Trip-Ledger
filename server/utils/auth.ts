@@ -209,19 +209,34 @@ export function passwordProblem(raw: unknown): string | null {
  * 只要在「權限升級」的瞬間換一組新的隨機值,這條路就斷了。
  *
  * 換的同時要把訪客期間解鎖過的旅程搬過去,否則使用者一登入
- * 反而看不到剛剛還在記帳的那一趟。
+ * 反而看不到剛剛還在記帳的那一趟。同時記到 trip_access(editor),
+ * 否則下次登出再登入,這些旅程就從帳號裡消失了。
+ *
+ * 只有訪客或同一個帳號的舊 session 才搬。沒登出就改登別人的帳號時,
+ * 那些旅程是前一個人解鎖的,搬過去等於讓沒拿過連結的人永久取得權限。
  */
 export async function promoteSession(event: H3Event, dbh: D1Database, userId: string): Promise<SessionInfo> {
   const old = await readSession(event, dbh);
   const next = await startSession(event, dbh, userId);
-  if (old) {
+  if (!old) return next;
+
+  const discard = dbh.prepare(`DELETE FROM sessions WHERE id = ?`).bind(old.id);
+  if (old.userId && old.userId !== userId) {
+    await discard.run();
+  } else {
     await dbh.batch([
       dbh.prepare(
         `INSERT INTO session_trips (session_id, trip_id)
          SELECT ?, trip_id FROM session_trips WHERE session_id = ?
          ON CONFLICT (session_id, trip_id) DO NOTHING`,
       ).bind(next.id, old.id),
-      dbh.prepare(`DELETE FROM sessions WHERE id = ?`).bind(old.id),
+      // 已經有列的(尤其 owner)不動
+      dbh.prepare(
+        `INSERT INTO trip_access (trip_id, user_id, role)
+         SELECT trip_id, ?, 'editor' FROM session_trips WHERE session_id = ?
+         ON CONFLICT (trip_id, user_id) DO NOTHING`,
+      ).bind(userId, old.id),
+      discard,
     ]);
   }
   return next;

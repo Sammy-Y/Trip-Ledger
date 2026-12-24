@@ -1,5 +1,5 @@
 import { taskDb, selfFetch } from '../../utils/cf';
-import { syncRates } from '../../utils/fx';
+import { dailyMaintenance } from '../../utils/maintenance';
 
 export default defineTask({
   meta: { name: 'fx:sync', description: '每日抓匯率寫入 fx_rates 快照表' },
@@ -9,7 +9,7 @@ export default defineTask({
 
     // 首選:直接用 binding。拿不到就走 self-fetch 後路(見 utils/cf.ts 說明)。
     if (dbh) {
-      const r = await syncRates(dbh, { base: cfg.fxBase as string, sourceUrl: cfg.fxSourceUrl as string });
+      const r = await dailyMaintenance(dbh, { base: cfg.fxBase as string, sourceUrl: cfg.fxSourceUrl as string });
       console.log('[fx:sync] via binding', JSON.stringify(r));
       return { result: r };
     }

@@ -9,7 +9,7 @@ import { readSession } from '../../utils/auth';
  * 自己和朋友用的時候那是功能,對外開放就是把所有人的鑰匙掛在門口。
  *
  * 現在的規則:
- *   - 已登入 → trip_access 有紀錄的旅程(帶 role)
+ *   - 已登入 → trip_access 有紀錄的旅程(帶 role;用連結進來過的旅伴是 editor)
  *   - 訪客   → 這個 session 用 share_token 解鎖過的旅程(role = editor)
  *   - 沒有 session → 空陣列(不是錯誤,新使用者本來就沒有旅程)
  *
@@ -29,7 +29,8 @@ export default defineEventHandler(async (event) => {
             (SELECT COUNT(*) FROM members m  WHERE m.trip_id = t.id AND m.is_pot = 0) AS member_count,
             (SELECT COUNT(*) FROM expenses e WHERE e.trip_id = t.id) AS expense_count,
             (SELECT MAX(e.spent_at) FROM expenses e WHERE e.trip_id = t.id) AS last_spent_at,
-            (SELECT COUNT(*) FROM trip_access x WHERE x.trip_id = t.id) AS owner_count
+            (SELECT COUNT(*) FROM trip_access x
+              WHERE x.trip_id = t.id AND x.role = 'owner') AS owner_count
      FROM trips t
      JOIN (
        SELECT trip_id, role FROM trip_access WHERE user_id = ?1
