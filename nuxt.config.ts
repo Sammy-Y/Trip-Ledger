@@ -11,9 +11,17 @@ export default defineNuxtConfig({
   ssr: false,
 
   // nitro-cloudflare-dev 讓 dev 模式也拿得到 D1 binding（miniflare 模擬）
-  modules: ['@vite-pwa/nuxt', 'nitro-cloudflare-dev', '@nuxt/icon', '@vueuse/nuxt'],
+  modules: ['@vite-pwa/nuxt', 'nitro-cloudflare-dev', '@nuxt/icon', '@vueuse/nuxt', 'shadcn-nuxt'],
 
   css: ['~/assets/css/main.css'],
+
+  // shadcn-vue 的產生檔放在獨立目錄、用 Sc 前綴。
+  // componentDir **不可以**指到 app/components/ui:這個模組會讓該目錄停止被 Nuxt 掃描,
+  // 只註冊有 index.ts 的子資料夾,自己寫的 <UiAppButton> 那些會整批消失。
+  shadcn: {
+    prefix: 'Sc',
+    componentDir: '@/components/shadcn',
+  },
 
   // Tailwind v4 走 Vite plugin，不需要 tailwind.config.js（設定寫在 CSS 的 @theme 裡）
   vite: {
@@ -116,6 +124,13 @@ export default defineNuxtConfig({
     // 所以實際位置是 app/service-worker/sw.ts。放在專案根目錄會噴 ENOENT。
     srcDir: 'service-worker',
     filename: 'sw.ts',
+    injectManifest: {
+      // 自己託管的字型要預先快取,離線時才不會退回系統字。
+      // Nuxt 的 PWA 模組會在這個清單後面再補上 _nuxt/builds/**/*.json。
+      // ⚠️ 頁面本身的 js / css 一直都不在預先快取清單裡(加字型之前就是這樣),
+      // 所以「冷啟動完全離線」目前靠的是瀏覽器的 HTTP 快取,不是這裡。
+      globPatterns: ['**/*.woff2'],
+    },
     manifest: {
       name: '旅遊記帳',
       short_name: '旅帳',

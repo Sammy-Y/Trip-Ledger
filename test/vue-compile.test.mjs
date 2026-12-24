@@ -6,7 +6,10 @@
  * 這正是實際發生過的事:SplitEditor.vue 有兩份 readNumber,
  * 56 個 API 測試全綠,點進表單頁卻是一片紅。
  */
-import { parse, compileScript } from '@vue/compiler-sfc';
+// 用 vue/compiler-sfc 而不是 @vue/compiler-sfc:前者會順手把 TypeScript 註冊進去。
+// defineProps<reka-ui 的型別 & {...}> 這種從別的套件 import 進來的型別,
+// 編譯器要有 TS 才解得開,否則 shadcn-vue 的元件全部編不過。
+import { parse, compileScript } from 'vue/compiler-sfc';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
