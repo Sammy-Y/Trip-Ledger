@@ -15,6 +15,7 @@ import type { Reservation } from '~~/shared/types';
  */
 const tripId = useTripId();
 const api = useApi();
+const toast = useToast();
 
 useHead({ title: '預約清單 — 旅遊記帳' });
 
@@ -159,7 +160,7 @@ const push = usePushSubscription(tripId);
 
 interface PushUi {
   icon: string;
-  tone: 'credit' | 'warn' | 'brand' | 'muted';
+  tone: 'warn' | 'neutral';
   title: string;
   body: string;
   action?: string;
@@ -170,7 +171,7 @@ const pushUi = computed<PushUi>(() => {
   if (push.subscribed.value) {
     return {
       icon: 'lucide:bell-ring',
-      tone: 'credit',
+      tone: 'neutral',
       title: '這台裝置會在開放前收到提醒',
       body: '提醒由伺服器推送,關掉頁面也收得到。換手機、重裝或清掉網站資料之後要再開一次。',
     };
@@ -198,21 +199,21 @@ const pushUi = computed<PushUi>(() => {
     case 'no-browser-support':
       return {
         icon: 'lucide:bell-off',
-        tone: 'muted',
+        tone: 'neutral',
         title: '這個瀏覽器不支援網頁推播',
         body: '開放時間照樣會顯示倒數。想保險一點,可以在手機時鐘另外設一個鬧鐘。',
       };
     case 'no-server-key':
       return {
         icon: 'lucide:bell-off',
-        tone: 'muted',
+        tone: 'neutral',
         title: '伺服器還沒設定推播金鑰',
         body: 'VAPID 金鑰設好之後才推得出通知。在那之前預約還是記得下來、倒數也照樣走。',
       };
     default:
       return {
         icon: 'lucide:bell',
-        tone: 'brand',
+        tone: 'neutral',
         title: '開啟開放前提醒',
         body: '熱門店家開放後幾分鐘就滿。讓伺服器在開放前推一則通知,不用一直自己回來看。',
         action: '開啟提醒',
@@ -220,23 +221,12 @@ const pushUi = computed<PushUi>(() => {
   }
 });
 
-const TONE_STYLE: Record<'credit' | 'warn' | 'brand' | 'muted', Record<string, string>> = {
-  credit: { background: 'color-mix(in oklab, var(--credit) 15%, transparent)', color: 'var(--credit)' },
-  warn: { background: 'color-mix(in oklab, var(--warn) 18%, transparent)', color: 'var(--warn)' },
-  brand: { background: 'color-mix(in oklab, var(--brand) 13%, transparent)', color: 'var(--brand)' },
-  muted: { background: 'var(--bg-sunken)', color: 'var(--text-muted)' },
-};
-
-const pushIconStyle = computed(() => TONE_STYLE[pushUi.value.tone]);
-
 // ── 新增預約 ────────────────────────────────────────────────
 const DEFAULT_TIME = '12:00';
 
 const sheetOpen = ref(false);
 const saving = ref(false);
 const formError = ref('');
-const justAdded = ref('');
-let addedTimer: ReturnType<typeof setTimeout> | undefined;
 
 const form = reactive({
   name: '',
@@ -380,11 +370,7 @@ async function save(): Promise<void> {
     // POST 只回 { id },拿不到整筆資料 —— 重抓清單比自己拼一筆假的可靠
     await listState.refresh({ dedupe: 'cancel' });
     sheetOpen.value = false;
-    justAdded.value = name;
-    clearTimeout(addedTimer);
-    addedTimer = setTimeout(() => {
-      justAdded.value = '';
-    }, 4000);
+    toast.success(`已加入「${name}」。`, { duration: 4000 });
   }
   catch (e) {
     formError.value = api.errorMessage(e, '新增失敗,請稍後再試一次。');
@@ -393,8 +379,6 @@ async function save(): Promise<void> {
     saving.value = false;
   }
 }
-
-const timeFieldId = useId();
 
 // ── 訂位:打勾「我訂到了」/ 改訂位時間 ────────────────────────
 /**
@@ -523,59 +507,53 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
     busyId.value = '';
   }
 }
-
-onBeforeUnmount(() => clearTimeout(addedTimer));
 </script>
 
 <template>
   <div>
     <!-- ───────── 頁首 ───────── -->
     <header class="mb-4">
-      <h1 class="text-xl font-semibold text-[var(--text)] md:text-2xl">
-        預約
-      </h1>
-      <p class="mt-1.5 max-w-prose text-sm leading-relaxed text-[var(--text-muted)]">
-        日本熱門餐廳大多是<strong class="font-medium text-[var(--text)]">每月 1 號中午 12:00</strong>開放下兩個月的座位,
+      <UiSectionHeader as="h1" title="預約" />
+      <p class="mt-1.5 max-w-prose text-sm leading-relaxed text-muted-foreground">
+        日本熱門餐廳大多是<strong class="font-medium text-foreground">每月 1 號中午 12:00</strong>開放下兩個月的座位,
         錯過那一分鐘就吃不到。把開放時間記在這裡,到時候讓它提醒你。
       </p>
 
       <div v-if="hasAny" class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span class="text-[var(--text-muted)]">
-          <span class="tnum font-semibold text-[var(--text)]">{{ pendingCount }}</span> 筆待訂
+        <span class="text-muted-foreground">
+          <span class="tnum font-semibold text-foreground">{{ pendingCount }}</span> 筆待訂
         </span>
-        <span v-if="openNow.length" class="tnum" style="color: var(--warn)">
+        <span v-if="openNow.length" class="tnum text-warn">
           {{ openNow.length }} 筆已開放待確認
         </span>
-        <span v-if="nextUp" class="text-[var(--text-muted)]">
+        <span v-if="nextUp" class="min-w-0 wrap-anywhere text-muted-foreground">
           下一個 · {{ nextUp.name }}
-          <span class="tnum font-semibold text-[var(--brand)]">還有 {{ nextUp.left }}</span>
+          <span class="tnum font-semibold text-foreground">還有 {{ nextUp.left }}</span>
         </span>
       </div>
     </header>
 
     <!-- ───────── 推播提醒 ───────── -->
-    <section class="card mb-4 p-4">
+    <section class="mb-4 rounded-2xl border bg-card p-4">
       <div class="flex items-start gap-3">
-        <span class="grid size-9 shrink-0 place-items-center rounded-xl" :style="pushIconStyle">
-          <Icon :name="pushUi.icon" size="18" />
-        </span>
+        <!-- key:@nuxt/icon 在圖示載完前換名字,會把舊圖寫進新名字的 CSS(整頁的鈴鐺都變成斜線) -->
+        <UiIconTile :key="pushUi.icon" :icon="pushUi.icon" :tone="pushUi.tone" size="sm" />
 
         <div class="min-w-0 flex-1">
-          <h2 class="text-sm leading-snug font-semibold text-[var(--text)]">
+          <h2 class="text-sm leading-snug font-semibold">
             {{ pushUi.title }}
           </h2>
-          <p class="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+          <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
             {{ pushUi.body }}
           </p>
 
           <ol
             v-if="pushUi.steps"
-            class="mt-2.5 flex flex-col gap-1.5 text-xs leading-relaxed text-[var(--text-muted)]"
+            class="mt-2.5 flex flex-col gap-1.5 text-xs leading-relaxed text-muted-foreground"
           >
             <li v-for="(step, i) in pushUi.steps" :key="i" class="flex items-start gap-2">
               <span
-                class="tnum mt-px grid size-4 shrink-0 place-items-center rounded-full text-[0.625rem] font-semibold"
-                style="background: var(--bg-sunken); color: var(--text)"
+                class="tnum mt-px grid size-4 shrink-0 place-items-center rounded-full bg-muted text-[0.625rem] font-semibold text-foreground"
               >{{ i + 1 }}</span>
               <span>{{ step }}</span>
             </li>
@@ -583,7 +561,9 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
 
           <UiAppButton
             v-if="pushUi.action"
-            class="mt-3 text-sm"
+            variant="outline"
+            size="sm"
+            class="mt-3"
             icon="lucide:bell"
             :loading="push.busy.value"
             @click="push.subscribe()"
@@ -591,10 +571,9 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
             {{ pushUi.action }}
           </UiAppButton>
 
-          <p v-if="push.error.value" class="mt-2 flex items-start gap-1.5 text-xs text-[var(--debit)]">
-            <Icon name="lucide:circle-alert" size="14" class="mt-px shrink-0" />
-            <span>{{ push.error.value }}</span>
-          </p>
+          <UiNotice v-if="push.error.value" variant="inline" tone="debit" class="mt-2">
+            {{ push.error.value }}
+          </UiNotice>
         </div>
       </div>
     </section>
@@ -609,48 +588,28 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
         新增預約
       </UiAppButton>
 
-      <div
+      <UiSegmented
         v-if="hasDated"
-        class="ml-auto inline-flex items-center gap-1 rounded-xl p-1"
-        style="background: var(--bg-sunken)"
-        role="group"
+        class="ml-auto w-36!"
         aria-label="時間顯示時區"
-      >
-        <button
-          v-for="z in ZONES"
-          :key="z.id"
-          type="button"
-          class="zone-btn"
-          :class="{ 'is-active': z.id === displayZone.id }"
-          :aria-pressed="z.id === displayZone.id"
-          @click="displayZoneId = z.id"
-        >
-          {{ z.short }}
-        </button>
-      </div>
+        :model-value="displayZone.id"
+        :options="ZONES.map(z => ({ value: z.id, label: z.short }))"
+        @update:model-value="(v) => (displayZoneId = v)"
+      />
     </div>
 
-    <p
-      v-if="justAdded"
-      class="mb-3 flex items-start gap-1.5 text-sm"
-      style="color: var(--credit)"
-    >
-      <Icon name="lucide:circle-check" size="15" class="mt-0.5 shrink-0" />
-      <span>已加入「{{ justAdded }}」。</span>
-    </p>
-
-    <p
-      v-if="loadError || loadErrorOverride"
-      class="mb-3 flex items-start gap-1.5 text-sm text-[var(--debit)]"
-    >
-      <Icon name="lucide:circle-alert" size="15" class="mt-0.5 shrink-0" />
-      <span>{{ loadError || loadErrorOverride }}</span>
-    </p>
+    <UiNotice v-if="loadError || loadErrorOverride" tone="debit" class="mb-3">
+      {{ loadError || loadErrorOverride }}
+      <template v-if="loadError" #action>
+        <UiAppButton size="sm" variant="outline" @click="listState.refresh()">重新載入</UiAppButton>
+      </template>
+    </UiNotice>
 
     <!-- ───────── 清單 ───────── -->
     <UiLoadingBlock v-if="loading" :rows="3" label="預約清單載入中" />
 
-    <div v-else-if="!hasAny" class="card">
+    <!-- 載入失敗時不說「還沒有」:使用者會以為資料不見了 -->
+    <div v-else-if="!hasAny && !loadError" class="rounded-2xl border bg-card">
       <UiEmptyState
         icon="lucide:calendar-clock"
         title="還沒有要搶的預約"
@@ -662,13 +621,12 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
       </UiEmptyState>
     </div>
 
-    <div v-else class="flex flex-col gap-6">
+    <div v-else-if="hasAny" class="flex flex-col gap-6">
       <section v-if="openNow.length">
-        <h2 class="section-title" style="color: var(--warn)">
-          <Icon name="lucide:alarm-clock" size="14" class="shrink-0" />
-          已開放,待確認
-          <span class="tnum font-normal opacity-70">{{ openNow.length }}</span>
-        </h2>
+        <UiSectionHeader
+          class="mb-2.5" size="xs" tone="warn" icon="lucide:alarm-clock"
+          title="已開放,待確認" :count="openNow.length"
+        />
         <div class="flex flex-col gap-2.5">
           <PlanReservationCard
             v-for="row in openNow"
@@ -689,11 +647,7 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
       </section>
 
       <section v-if="upcoming.length">
-        <h2 class="section-title">
-          <Icon name="lucide:timer" size="14" class="shrink-0" />
-          即將開放
-          <span class="tnum font-normal opacity-70">{{ upcoming.length }}</span>
-        </h2>
+        <UiSectionHeader class="mb-2.5" size="xs" icon="lucide:timer" title="即將開放" :count="upcoming.length" />
         <div class="flex flex-col gap-2.5">
           <PlanReservationCard
             v-for="row in upcoming"
@@ -714,11 +668,7 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
       </section>
 
       <section v-if="undated.length">
-        <h2 class="section-title">
-          <Icon name="lucide:calendar-off" size="14" class="shrink-0" />
-          還沒定時間
-          <span class="tnum font-normal opacity-70">{{ undated.length }}</span>
-        </h2>
+        <UiSectionHeader class="mb-2.5" size="xs" icon="lucide:calendar-off" title="還沒定時間" :count="undated.length" />
         <div class="flex flex-col gap-2.5">
           <PlanReservationCard
             v-for="row in undated"
@@ -736,18 +686,14 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
             @reopen="setStatus(row.r, 'pending')"
           />
         </div>
-        <p class="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
+        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
           沒有開放時間就沒辦法提醒。查到之後重新加一筆帶時間的,或直接在店家頁面確認。
         </p>
       </section>
 
       <!-- 已訂到:按「訂到哪一餐」排序,這是行程真正要看的一區 -->
       <section v-if="booked.length">
-        <h2 class="section-title" style="color: var(--credit)">
-          <Icon name="lucide:circle-check" size="14" class="shrink-0" />
-          已訂到
-          <span class="tnum font-normal opacity-70">{{ booked.length }}</span>
-        </h2>
+        <UiSectionHeader class="mb-2.5" size="xs" icon="lucide:circle-check" title="已訂到" :count="booked.length" />
         <div class="flex flex-col gap-2.5">
           <PlanReservationCard
             v-for="row in booked"
@@ -765,18 +711,14 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
             @reopen="setStatus(row.r, 'pending')"
           />
         </div>
-        <p class="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
+        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
           這一區按訂位時間排序(不是開放時間)。時間有變就按「改訂位」——
           不用刪掉重建,提醒紀錄會留著。
         </p>
       </section>
 
       <section v-if="cancelled.length">
-        <h2 class="section-title">
-          <Icon name="lucide:archive" size="14" class="shrink-0" />
-          已取消
-          <span class="tnum font-normal opacity-70">{{ cancelled.length }}</span>
-        </h2>
+        <UiSectionHeader class="mb-2.5" size="xs" icon="lucide:archive" title="已取消" :count="cancelled.length" />
         <div class="flex flex-col gap-2.5">
           <PlanReservationCard
             v-for="row in cancelled"
@@ -825,61 +767,51 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
         />
 
         <!-- ── 開放時間 ── -->
-        <div>
-          <span class="label">開放預約的時間</span>
-
-          <div class="flex flex-wrap gap-1.5">
-            <button
+        <UiFieldGroup label="開放預約的時間">
+          <!-- 不用 UiSegmented:點已選的那顆也要能把清空的時刻補回預設值 -->
+          <div v-if="quickDates.length" class="mb-2 flex flex-wrap gap-1.5">
+            <UiAppButton
               v-for="q in quickDates"
               :key="q.value"
-              type="button"
-              class="chip"
-              :class="{ 'is-active': form.date === q.value }"
+              :variant="form.date === q.value ? 'primary' : 'outline'"
+              size="sm"
+              class="rounded-full"
+              :aria-pressed="form.date === q.value"
               @click="applyQuickDate(q.value)"
             >
               {{ q.label }}
-            </button>
+            </UiAppButton>
           </div>
 
-          <div class="mt-2 grid gap-2 sm:grid-cols-2">
-            <UiAppField v-model="form.date" type="date" />
-            <div>
-              <input
-                :id="timeFieldId"
-                v-model="form.time"
-                type="time"
-                class="field tnum"
-                step="60"
-                aria-label="開放時刻"
-              >
-            </div>
+          <div class="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
+            <UiDatePicker v-model="form.date" aria-label="開放日期" clearable />
+            <UiTimePicker v-model="form.time" aria-label="開放時刻" clearable />
           </div>
 
           <div class="mt-2">
             <UiAppField
               v-model="form.zoneId"
               type="select"
+              aria-label="開放時間的時區"
               :options="zoneOptions"
               hint="填當地時間就好。日本與台灣都沒有日光節約,偏移固定 +9 / +8。"
             />
           </div>
 
-          <p v-if="timeError" class="mt-1.5 flex items-start gap-1 text-xs text-[var(--debit)]">
-            <Icon name="lucide:circle-alert" size="14" class="mt-px shrink-0" />
-            <span>{{ timeError }}</span>
-          </p>
-          <p v-else-if="!form.date" class="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+          <UiNotice v-if="timeError" variant="inline" tone="debit" class="mt-1.5">
+            {{ timeError }}
+          </UiNotice>
+          <p v-else-if="!form.date" class="mt-1.5 text-xs leading-relaxed text-muted-foreground">
             還不知道時間也可以先建立,之後會列在「還沒定時間」——不過那樣就不會有提醒。
           </p>
-        </div>
+        </UiFieldGroup>
 
         <!-- ── 換算確認 ── -->
         <div
           v-if="preview"
-          class="rounded-xl p-3"
-          style="background: var(--bg-sunken); border: 1px solid var(--border)"
+          class="rounded-xl bg-muted p-3"
         >
-          <p class="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
+          <p class="mb-2 flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <Icon name="lucide:globe" size="14" class="shrink-0" />
             確認一下時間對不對
           </p>
@@ -890,29 +822,29 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
               :key="z.id"
               class="flex items-baseline justify-between gap-3"
             >
-              <dt class="shrink-0" :class="z.isInput ? 'font-semibold text-[var(--text)]' : 'text-[var(--text-muted)]'">
-                {{ z.label }}<span v-if="z.isInput" class="ml-1 font-normal text-[var(--brand)]">你輸入的</span>
+              <dt class="shrink-0" :class="z.isInput ? 'font-semibold text-foreground' : 'text-muted-foreground'">
+                {{ z.label }}<ScBadge v-if="z.isInput" variant="neutral" class="ml-1">你輸入的</ScBadge>
               </dt>
-              <dd class="tnum text-right" :class="z.isInput ? 'font-semibold text-[var(--text)]' : 'text-[var(--text-muted)]'">
+              <dd class="tnum text-right" :class="z.isInput ? 'font-semibold text-foreground' : 'text-muted-foreground'">
                 {{ z.text }}
               </dd>
             </div>
-            <div class="flex items-baseline justify-between gap-3 border-t pt-1.5" style="border-color: var(--border)">
-              <dt class="shrink-0 text-[var(--text-muted)]">
+            <div class="flex items-baseline justify-between gap-3 border-t pt-1.5">
+              <dt class="shrink-0 text-muted-foreground">
                 存進資料庫(UTC)
               </dt>
-              <dd class="tnum text-right text-[var(--text-muted)]">
+              <dd class="tnum text-right text-muted-foreground">
                 {{ preview.iso }}
               </dd>
             </div>
           </dl>
 
-          <p v-if="preview.remindAt" class="mt-2 flex items-start gap-1.5 text-xs text-[var(--text-muted)]">
+          <p v-if="preview.remindAt" class="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
             <Icon name="lucide:bell" size="13" class="mt-0.5 shrink-0" />
-            <span>提醒會在 <span class="tnum font-medium text-[var(--text)]">{{ preview.remindAt }}</span>({{ inputZone.label }})前後送出。</span>
+            <span>提醒會在 <span class="tnum font-medium text-foreground">{{ preview.remindAt }}</span>({{ inputZone.label }})前後送出。</span>
           </p>
 
-          <p v-if="preview.past" class="mt-2 flex items-start gap-1.5 text-xs" style="color: var(--warn)">
+          <p v-if="preview.past" class="mt-2 flex items-start gap-1.5 text-xs text-warn">
             <Icon name="lucide:triangle-alert" size="13" class="mt-0.5 shrink-0" />
             <span>這個時間已經過了,不會再發提醒。確認一下年月是不是選錯。</span>
           </p>
@@ -952,10 +884,7 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
           placeholder="例:只收 4 人以下 / 要先加官方 LINE"
         />
 
-        <p v-if="formError" class="flex items-start gap-1.5 text-sm text-[var(--debit)]">
-          <Icon name="lucide:circle-alert" size="15" class="mt-0.5 shrink-0" />
-          <span>{{ formError }}</span>
-        </p>
+        <UiNotice v-if="formError" tone="debit">{{ formError }}</UiNotice>
       </form>
 
       <template #footer>
@@ -983,52 +912,42 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
       :dismissible="!bookSaving"
     >
       <form id="booking-form" class="flex flex-col gap-4 pb-1" @submit.prevent="saveBooking">
-        <p class="text-sm leading-relaxed text-[var(--text-muted)]">
+        <p class="text-sm leading-relaxed text-muted-foreground">
           填「實際訂到哪一餐」——和上面的開放時間是兩件不同的事。
           例如 10/1 開放搶,訂到的是隔年 1/1 晚上 18:30,這裡就填 1/1 18:30。
         </p>
 
         <!-- ── 訂位時間 ── -->
-        <div>
-          <span class="label">訂到的日期與時刻</span>
-          <div class="grid gap-2 sm:grid-cols-2">
-            <UiAppField v-model="bookForm.date" type="date" />
-            <div>
-              <input
-                v-model="bookForm.time"
-                type="time"
-                class="field tnum"
-                step="60"
-                aria-label="訂位時刻"
-              >
-            </div>
+        <UiFieldGroup label="訂到的日期與時刻">
+          <div class="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
+            <UiDatePicker v-model="bookForm.date" aria-label="訂位日期" clearable />
+            <UiTimePicker v-model="bookForm.time" aria-label="訂位時刻" clearable />
           </div>
 
           <div class="mt-2">
             <UiAppField
               v-model="bookForm.zoneId"
               type="select"
+              aria-label="訂位時間的時區"
               :options="zoneOptions"
               hint="填當地時間。日本沒有日光節約,偏移固定 +9。"
             />
           </div>
 
-          <p v-if="bookTimeError" class="mt-1.5 flex items-start gap-1 text-xs text-[var(--debit)]">
-            <Icon name="lucide:circle-alert" size="14" class="mt-px shrink-0" />
-            <span>{{ bookTimeError }}</span>
-          </p>
-          <p v-else-if="!bookForm.date" class="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+          <UiNotice v-if="bookTimeError" variant="inline" tone="debit" class="mt-1.5">
+            {{ bookTimeError }}
+          </UiNotice>
+          <p v-else-if="!bookForm.date" class="mt-1.5 text-xs leading-relaxed text-muted-foreground">
             先標成已訂到、時間之後再補也可以 —— 那樣清單上會提醒你這筆還缺時間。
           </p>
-        </div>
+        </UiFieldGroup>
 
         <!-- ── 時區換算確認 ── -->
         <div
           v-if="bookPreview"
-          class="rounded-xl p-3"
-          style="background: var(--bg-sunken); border: 1px solid var(--border)"
+          class="rounded-xl bg-muted p-3"
         >
-          <p class="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
+          <p class="mb-2 flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <Icon name="lucide:globe" size="14" class="shrink-0" />
             確認一下時間對不對
           </p>
@@ -1036,13 +955,13 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
             <div v-for="z in bookPreview" :key="z.id" class="flex items-baseline justify-between gap-3">
               <dt
                 class="shrink-0"
-                :class="z.isInput ? 'font-semibold text-[var(--text)]' : 'text-[var(--text-muted)]'"
+                :class="z.isInput ? 'font-semibold text-foreground' : 'text-muted-foreground'"
               >
-                {{ z.label }}<span v-if="z.isInput" class="ml-1 font-normal text-[var(--brand)]">你輸入的</span>
+                {{ z.label }}<ScBadge v-if="z.isInput" variant="neutral" class="ml-1">你輸入的</ScBadge>
               </dt>
               <dd
                 class="tnum text-right"
-                :class="z.isInput ? 'font-semibold text-[var(--text)]' : 'text-[var(--text-muted)]'"
+                :class="z.isInput ? 'font-semibold text-foreground' : 'text-muted-foreground'"
               >
                 {{ z.text }}
               </dd>
@@ -1076,10 +995,7 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
           placeholder="例:訂到吧台 / 遲到 15 分鐘會被取消"
         />
 
-        <p v-if="bookError" class="flex items-start gap-1.5 text-sm text-[var(--debit)]">
-          <Icon name="lucide:circle-alert" size="15" class="mt-0.5 shrink-0" />
-          <span>{{ bookError }}</span>
-        </p>
+        <UiNotice v-if="bookError" tone="debit">{{ bookError }}</UiNotice>
       </form>
 
       <template #footer>
@@ -1100,66 +1016,3 @@ onBeforeUnmount(() => clearTimeout(addedTimer));
     </UiAppSheet>
   </div>
 </template>
-
-<style scoped>
-/* 顏色一律走 main.css 的 CSS 變數,深色模式自動跟著換。 */
-
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  margin-bottom: 0.625rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-muted);
-}
-
-/* 顯示時區切換。次要控件,但點擊區還是給滿 44px */
-.zone-btn {
-  min-height: 36px;
-  min-width: 52px;
-  padding-inline: 0.75rem;
-  border-radius: 0.625rem;
-  font-size: 0.8125rem;
-  color: var(--text-muted);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-.zone-btn.is-active {
-  background: var(--bg-elevated);
-  color: var(--text);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
-}
-
-/* 日期快捷 */
-.chip {
-  min-height: 36px;
-  padding-inline: 0.75rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-sunken);
-  font-size: 0.8125rem;
-  color: var(--text-muted);
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-.chip:active {
-  transform: scale(0.98);
-}
-.chip.is-active {
-  border-color: var(--brand);
-  background: color-mix(in oklab, var(--brand) 12%, transparent);
-  color: var(--brand);
-  font-weight: 600;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .zone-btn,
-  .chip {
-    transition: none;
-  }
-  .chip:active {
-    transform: none;
-  }
-}
-</style>

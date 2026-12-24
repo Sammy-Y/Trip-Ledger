@@ -58,6 +58,8 @@ const creating = ref(false);
 const showNew = ref(false);
 const form = reactive({ name: '', base_currency: 'TWD', members: ['', ''] });
 const errorMessage = ref<string | null>(null);
+/** 刪除確認框裡的錯誤。面板開著時頁面上的訊息看不到 */
+const deleteError = ref('');
 
 async function createTrip() {
   const name = form.name.trim();
@@ -85,15 +87,21 @@ async function removeTrip() {
   const t = confirmTarget.value;
   if (!t) return;
   removing.value = t.id;
+  deleteError.value = '';
   try {
     await api.del(`/api/trips/${t.id}`);
     confirmTarget.value = null;
     await refresh();
   } catch (e) {
-    errorMessage.value = (e as Error).message;
+    deleteError.value = (e as Error).message;
   } finally {
     removing.value = null;
   }
+}
+
+function askRemove(t: TripRow) {
+  deleteError.value = '';
+  confirmTarget.value = t;
 }
 
 const claiming = ref<string | null>(null);
@@ -170,39 +178,35 @@ function subtitle(t: TripRow): string {
       那是使用者每次回來都要重新想起的東西,不是只給陌生人看的招牌。
     -->
     <section :class="isLoggedIn ? 'pb-1' : 'pb-2 md:py-4'">
-      <div class="flex items-start justify-between gap-3">
-        <span class="hero-badge">
+      <div class="flex items-center justify-between gap-3">
+        <ScBadge variant="neutral" class="py-1">
           <Icon name="lucide:luggage" size="14" />
           旅遊記帳 · 多人分帳
-        </span>
+        </ScBadge>
         <!-- 登入後帳號的出入口收在這裡,不另外開一列 header -->
-        <div v-if="isLoggedIn" class="flex shrink-0 items-center gap-2">
-          <span class="max-w-[10rem] truncate text-sm" style="color: var(--text-muted)">
+        <div v-if="isLoggedIn" class="flex min-w-0 items-center gap-2">
+          <span class="max-w-[10rem] truncate text-sm text-muted-foreground">
             {{ user?.display_name }}
           </span>
-          <button
-            type="button" class="rounded-lg p-2" style="color: var(--text-muted)"
-            aria-label="登出" @click="signOut"
-          >
-            <Icon name="lucide:log-out" size="18" />
-          </button>
+          <UiAppButton variant="outline" size="sm" icon="lucide:log-out" aria-label="登出" @click="signOut" />
         </div>
       </div>
 
+      <!-- text-pretty:避免行末留下孤字(375px 下「所以」會被拆開) -->
       <h1
-        class="hero-title mt-4 font-bold leading-tight tracking-tight"
+        class="mt-4 font-semibold leading-tight tracking-tight text-pretty"
         :class="isLoggedIn ? 'text-2xl md:text-3xl' : 'text-3xl md:text-4xl'"
       >
         出國花的每一筆,回國前分乾淨
       </h1>
 
-      <p class="hero-sub mt-3 leading-relaxed" style="color: var(--text-muted)">
+      <p class="mt-3 leading-relaxed text-pretty text-muted-foreground">
         誰墊的錢、誰真的用了,分開記 —— 所以算得出誰該給誰多少。
       </p>
 
       <ul class="mt-5 space-y-2.5">
         <li v-for="point in HERO_POINTS" :key="point" class="flex items-start gap-2.5 text-sm">
-          <Icon name="lucide:check" size="16" class="mt-0.5 shrink-0" style="color: var(--credit)" />
+          <Icon name="lucide:check" size="16" class="mt-0.5 shrink-0 text-muted-foreground" />
           <span>{{ point }}</span>
         </li>
       </ul>
@@ -215,14 +219,10 @@ function subtitle(t: TripRow): string {
         持有分享連結本身就是憑證,和「開一趟新的」是兩件風險不同的事。
       -->
       <div v-if="!isLoggedIn" class="mt-7 flex flex-wrap items-center gap-2.5">
-        <NuxtLink to="/login?mode=register">
-          <UiAppButton variant="primary" icon="lucide:user-plus">
-            建立帳號
-          </UiAppButton>
-        </NuxtLink>
-        <NuxtLink to="/login">
-          <UiAppButton variant="ghost">登入</UiAppButton>
-        </NuxtLink>
+        <UiAppButton to="/login?mode=register" icon="lucide:user-plus">
+          建立帳號
+        </UiAppButton>
+        <UiAppButton to="/login" variant="outline">登入</UiAppButton>
       </div>
 
       <div v-else class="mt-6">
@@ -231,11 +231,8 @@ function subtitle(t: TripRow): string {
         </UiAppButton>
       </div>
 
-      <p
-        v-if="!isLoggedIn"
-        class="hero-note mt-6 text-xs leading-relaxed"
-        style="color: var(--text-muted)"
-      >
+      <!-- 免註冊那句是註腳的地位,用分隔線而不是加重字色;但必須看得到 -->
+      <p v-if="!isLoggedIn" class="mt-6 border-t pt-4 text-xs leading-relaxed text-muted-foreground">
         旅伴收到分享連結的話不用註冊,直接點開就能一起記帳 —— 帳號只有開新旅程的人需要。
       </p>
     </section>
@@ -245,33 +242,22 @@ function subtitle(t: TripRow): string {
       所以清掉瀏覽器資料不會弄丟任何帳 —— owner 那邊都在,只是要再開一次連結。
       語氣因此比以前輕:以前匿名建立的旅程真的會永久消失。
     -->
-    <div v-if="guestList" class="card flex items-start gap-3 p-4">
-      <Icon name="lucide:info" class="mt-0.5 shrink-0" style="color: var(--text-muted)" />
-      <div class="min-w-0 flex-1 text-sm">
-        <p class="font-medium">你正在用訪客身分</p>
-        <p class="mt-0.5" style="color: var(--text-muted)">
-          這幾趟是靠分享連結進來的,只記在這個瀏覽器裡 ——
-          換裝置或清除資料之後要再開一次那條連結。
-          有帳號的話自己的旅程就會跟著你走。
-        </p>
-        <NuxtLink to="/login?mode=register" class="mt-2 inline-block font-medium" style="color: var(--brand)">
-          建立帳號 →
-        </NuxtLink>
-      </div>
-    </div>
+    <UiNotice v-if="guestList" title="你正在用訪客身分">
+      這幾趟是靠分享連結進來的,只記在這個瀏覽器裡 ——
+      換裝置或清除資料之後要再開一次那條連結。
+      有帳號的話自己的旅程就會跟著你走。
+      <template #action>
+        <UiAppButton variant="outline" size="sm" to="/login?mode=register">建立帳號 →</UiAppButton>
+      </template>
+    </UiNotice>
 
-    <div v-else-if="isLoggedIn && claimable.length" class="card p-4 text-sm">
-      <p class="font-medium">有 {{ claimable.length }} 趟旅程還沒有擁有者</p>
-      <p class="mt-0.5" style="color: var(--text-muted)">
-        認領之後才能刪除它們,換裝置登入也找得回來。
-      </p>
-    </div>
+    <UiNotice v-else-if="isLoggedIn && claimable.length" :title="`有 ${claimable.length} 趟旅程還沒有擁有者`">
+      認領之後才能刪除它們,換裝置登入也找得回來。
+    </UiNotice>
 
     <UiLoadingBlock v-if="pending && !trips.length" :rows="3" />
 
-    <p v-else-if="error" class="card p-4 text-sm" style="color: var(--debit)">
-      載入失敗:{{ error.message }}
-    </p>
+    <UiNotice v-else-if="error" tone="debit">載入失敗:{{ error.message }}</UiNotice>
 
     <!--
       只有**已登入**且還沒有旅程的人需要這一塊。
@@ -293,45 +279,45 @@ function subtitle(t: TripRow): string {
         建好之後把分享連結丟給旅伴,他們不用註冊就能一起記。"
     />
 
-    <ul v-else class="grid gap-3 md:grid-cols-2">
+    <ul v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
       <li v-for="t in trips" :key="t.id">
-        <div class="card p-4 h-full flex items-start gap-3 transition hover:shadow-sm">
-          <NuxtLink :to="`/t/${t.id}`" class="flex items-start gap-3 flex-1 min-w-0">
-            <span class="grid place-items-center w-10 h-10 rounded-xl shrink-0"
-                  style="background: color-mix(in oklab, var(--brand) 13%, transparent); color: var(--brand)">
-              <Icon name="lucide:folder" />
-            </span>
+        <div class="flex h-full items-center gap-3 rounded-2xl border bg-card p-4">
+          <NuxtLink
+            :to="`/t/${t.id}`"
+            class="flex min-w-0 flex-1 items-center gap-3 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <UiIconTile icon="lucide:folder" />
             <span class="min-w-0 flex-1">
-              <span class="block font-semibold truncate">{{ t.name }}</span>
-              <span class="block text-sm mt-0.5 tnum" style="color: var(--text-muted)">
+              <span class="block truncate font-semibold">{{ t.name }}</span>
+              <span class="tnum mt-0.5 block text-sm text-muted-foreground">
                 {{ subtitle(t) }}
               </span>
             </span>
           </NuxtLink>
 
           <!-- 無主旅程:給一個認領的入口,而不是一個按了會 403 的刪除鈕 -->
-          <button
-            v-if="t.orphan" type="button"
-            class="text-sm px-2 py-1 rounded-lg shrink-0 font-medium"
-            style="color: var(--brand)"
+          <UiAppButton
+            v-if="t.orphan"
+            variant="outline" size="sm" class="shrink-0"
             :disabled="claiming === t.id"
             :aria-label="`認領 ${t.name}`"
-            @click="claim(t)">
+            @click="claim(t)"
+          >
             {{ claiming === t.id ? '認領中…' : '認領' }}
-          </button>
+          </UiAppButton>
 
           <!-- 只有 owner 刪得掉。editor 看不到這個鈕(server 端也會擋) -->
-          <button
-            v-else-if="t.role === 'owner'" type="button"
-            class="p-2 rounded-lg shrink-0" style="color: var(--text-muted)"
-            :aria-label="`刪除 ${t.name}`" @click="confirmTarget = t">
-            <Icon name="lucide:trash-2" />
-          </button>
+          <UiAppButton
+            v-else-if="t.role === 'owner'"
+            variant="plain-destructive" size="sm" icon="lucide:trash-2" class="shrink-0"
+            :aria-label="`刪除 ${t.name}`"
+            @click="askRemove(t)"
+          />
         </div>
       </li>
     </ul>
 
-    <p v-if="errorMessage && !showNew" class="text-sm" style="color: var(--debit)">{{ errorMessage }}</p>
+    <UiNotice v-if="errorMessage && !showNew" tone="debit">{{ errorMessage }}</UiNotice>
 
     <!-- 建立旅程 -->
     <UiAppSheet v-model:open="showNew" title="新的旅程">
@@ -340,19 +326,17 @@ function subtitle(t: TripRow): string {
         <UiAppField
           v-model="form.base_currency" label="本位幣" type="select"
           :options="[{ value: 'TWD', label: '台幣 (TWD)' }, { value: 'JPY', label: '日幣 (JPY)' }]" />
-        <div>
-          <span class="label">成員</span>
+        <UiFieldGroup label="成員">
           <div class="space-y-2">
-            <input
+            <ScInput
               v-for="(_, i) in form.members" :key="i" v-model="form.members[i]"
-              class="field" :placeholder="`第 ${i + 1} 位`" :aria-label="`成員 ${i + 1}`" />
+              :placeholder="`第 ${i + 1} 位`" :aria-label="`成員 ${i + 1}`" />
           </div>
-          <button type="button" class="text-sm mt-2" style="color: var(--brand)"
-                  @click="form.members.push('')">
-            <Icon name="lucide:plus" class="inline" /> 再加一位
-          </button>
-        </div>
-        <p v-if="errorMessage" class="text-sm" style="color: var(--debit)">{{ errorMessage }}</p>
+          <UiAppButton variant="plain" size="sm" icon="lucide:plus" class="mt-1" @click="form.members.push('')">
+            再加一位
+          </UiAppButton>
+        </UiFieldGroup>
+        <UiNotice v-if="errorMessage" tone="debit">{{ errorMessage }}</UiNotice>
         <UiAppButton type="submit" variant="primary" block :loading="creating" :disabled="!form.name.trim()">
           建立
         </UiAppButton>
@@ -360,49 +344,15 @@ function subtitle(t: TripRow): string {
     </UiAppSheet>
 
     <!-- 刪除確認(不用 window.confirm) -->
-    <UiAppSheet :open="!!confirmTarget" title="刪除旅程" @update:open="(v) => !v && (confirmTarget = null)">
-      <p class="text-sm">
+    <UiConfirmSheet
+      :open="!!confirmTarget" title="刪除旅程" confirm-label="刪除" destructive
+      :loading="!!removing" :error="deleteError"
+      @update:open="(v) => { if (!v) confirmTarget = null }" @confirm="removeTrip"
+    >
+      <p>
         確定要刪除「{{ confirmTarget?.name }}」嗎?
         這趟的 {{ confirmTarget?.expense_count }} 筆記帳會一併消失,無法復原。
       </p>
-      <div class="flex gap-2 mt-4">
-        <UiAppButton variant="ghost" block @click="confirmTarget = null">取消</UiAppButton>
-        <UiAppButton variant="primary" block :loading="!!removing" @click="removeTrip">刪除</UiAppButton>
-      </div>
-    </UiAppSheet>
+    </UiConfirmSheet>
   </div>
 </template>
-
-<style scoped>
-/* 顏色一律走 main.css 的變數,深色模式自動跟著換,不寫死 hex、不用 dark: 前綴 */
-
-/* 標題上方那顆小標。用 brand 的低透明度底色而不是實色 ——
-   它是定位說明,不該比下面的標題還搶眼。 */
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.25rem 0.625rem;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 500;
-  background: color-mix(in oklab, var(--brand) 12%, transparent);
-  color: var(--brand);
-}
-
-/* 標題與副標的折行。
-   `pretty` 會避免行末留下孤字 —— 375px 下副標原本折成「…分開記 —— 所 / 以算得出…」,
-   把「所以」拆開讀起來會頓一下,而 hero 是整頁最多人看的文字。
-   不支援的瀏覽器會忽略它,只是回到預設折行,不影響版面。 */
-.hero-title,
-.hero-sub {
-  text-wrap: pretty;
-}
-
-/* 免註冊的代價那句。用上分隔線而不是加重字色 ——
-   它是註腳的地位,但必須看得到,不能被當成裝飾略過。 */
-.hero-note {
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
-}
-</style>

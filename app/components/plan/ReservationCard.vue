@@ -109,7 +109,7 @@ function humanize(ms: number): string {
   return `${minutes} 分`;
 }
 
-const pill = computed<{ icon: string; text: string; tone: 'warn' | 'brand' | 'credit' | 'muted' }>(() => {
+const pill = computed<{ icon: string; text: string; tone: 'warn' | 'neutral' }>(() => {
   switch (state.value) {
     case 'open':
       return {
@@ -120,31 +120,18 @@ const pill = computed<{ icon: string; text: string; tone: 'warn' | 'brand' | 'cr
     case 'soon':
       return { icon: 'lucide:alarm-clock', text: `還有 ${humanize(msLeft.value ?? 0)}`, tone: 'warn' };
     case 'upcoming':
-      return { icon: 'lucide:timer', text: `還有 ${humanize(msLeft.value ?? 0)}`, tone: 'brand' };
+      return { icon: 'lucide:timer', text: `還有 ${humanize(msLeft.value ?? 0)}`, tone: 'neutral' };
     case 'booked':
-      return { icon: 'lucide:circle-check', text: '已訂到', tone: 'credit' };
+      return { icon: 'lucide:circle-check', text: '已訂到', tone: 'neutral' };
     case 'cancelled':
-      return { icon: 'lucide:ban', text: '已取消', tone: 'muted' };
+      return { icon: 'lucide:ban', text: '已取消', tone: 'neutral' };
     default:
-      return { icon: 'lucide:calendar-off', text: '未定時間', tone: 'muted' };
+      return { icon: 'lucide:calendar-off', text: '未定時間', tone: 'neutral' };
   }
 });
 
-const TONE_STYLE: Record<'warn' | 'brand' | 'credit' | 'muted', Record<string, string>> = {
-  warn: { background: 'color-mix(in oklab, var(--warn) 18%, transparent)', color: 'var(--warn)' },
-  brand: { background: 'color-mix(in oklab, var(--brand) 13%, transparent)', color: 'var(--brand)' },
-  credit: { background: 'color-mix(in oklab, var(--credit) 15%, transparent)', color: 'var(--credit)' },
-  muted: { background: 'var(--bg-sunken)', color: 'var(--text-muted)' },
-};
-
-const pillStyle = computed(() => TONE_STYLE[pill.value.tone]);
-
 /** 已開放但還是 pending 的那幾筆最容易被漏掉,左側加一條警示色。 */
-const accentStyle = computed(() => {
-  if (state.value === 'open') return { boxShadow: 'inset 3px 0 0 0 var(--warn)' };
-  if (state.value === 'soon') return { boxShadow: 'inset 3px 0 0 0 var(--warn)' };
-  return undefined;
-});
+const accented = computed(() => state.value === 'open' || state.value === 'soon');
 
 /** 主要時間。跨年份時才印年份,平常省掉。 */
 const primaryTime = computed(() => {
@@ -234,14 +221,13 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
 <template>
   <article
-    class="card px-4 py-3.5 transition"
-    :class="dimmed ? 'opacity-60' : ''"
-    :style="accentStyle"
+    class="rounded-2xl border bg-card px-4 py-3.5"
+    :class="[dimmed && 'opacity-60', accented && 'shadow-[inset_3px_0_0_0_var(--warn)]']"
   >
     <div class="flex items-start gap-3">
       <div class="min-w-0 flex-1">
         <h3
-          class="text-[0.9375rem] leading-snug font-semibold text-[var(--text)]"
+          class="text-[0.9375rem] leading-snug font-semibold wrap-anywhere text-foreground"
           :class="dimmed ? 'line-through' : ''"
         >
           {{ reservation.name }}
@@ -249,19 +235,19 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
         <!-- 訂位資訊:訂到之後,「訂到哪一餐」比「什麼時候開放」重要,所以排前面 -->
         <p v-if="bookedTime" class="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-          <span class="shrink-0 text-xs font-semibold" style="color: var(--credit)">訂位</span>
-          <span class="tnum font-semibold text-[var(--text)]">{{ bookedTime }}</span>
-          <span class="text-xs text-[var(--text-muted)]">{{ zoneLabel }}</span>
-          <span v-if="bookedAltTime" class="tnum text-xs text-[var(--text-muted)]">· {{ bookedAltTime }}</span>
+          <span class="shrink-0 text-xs font-semibold">訂位</span>
+          <span class="tnum whitespace-nowrap font-semibold text-foreground">{{ bookedTime }}</span>
+          <span class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
+          <span v-if="bookedAltTime" class="tnum text-xs text-muted-foreground">· {{ bookedAltTime }}</span>
         </p>
 
         <p
           v-if="reservation.booking_name || partyText"
-          class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[var(--text-muted)]"
+          class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground"
         >
-          <span v-if="reservation.booking_name" class="inline-flex items-center gap-1">
+          <span v-if="reservation.booking_name" class="inline-flex min-w-0 items-center gap-1">
             <Icon name="lucide:user" size="12" class="shrink-0" />
-            {{ reservation.booking_name }}
+            <span class="min-w-0 wrap-anywhere">{{ reservation.booking_name }}</span>
           </span>
           <span v-if="partyText" class="inline-flex items-center gap-1">
             <Icon name="lucide:users" size="12" class="shrink-0" />
@@ -275,29 +261,25 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
           class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
           :class="bookedTime ? 'text-xs' : 'text-sm'"
         >
-          <span class="shrink-0 text-xs text-[var(--text-muted)]">開放</span>
-          <span class="tnum text-[var(--text)]" :class="bookedTime ? '' : 'font-medium'">{{ primaryTime }}</span>
-          <span v-if="!bookedTime" class="text-xs text-[var(--text-muted)]">{{ zoneLabel }}</span>
-          <span v-if="altTime && !bookedTime" class="tnum text-xs text-[var(--text-muted)]">· {{ altTime }}</span>
+          <span class="shrink-0 text-xs text-muted-foreground">開放</span>
+          <span class="tnum whitespace-nowrap text-foreground" :class="bookedTime ? '' : 'font-medium'">{{ primaryTime }}</span>
+          <span v-if="!bookedTime" class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
+          <span v-if="altTime && !bookedTime" class="tnum text-xs text-muted-foreground">· {{ altTime }}</span>
         </p>
-        <p v-else-if="!bookedTime" class="mt-1 text-sm text-[var(--text-muted)]">
+        <p v-else-if="!bookedTime" class="mt-1 text-sm text-muted-foreground">
           還沒填開放時間
         </p>
       </div>
 
-      <span
-        class="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"
-        :style="pillStyle"
-      >
+      <ScBadge :variant="pill.tone" class="py-1 font-semibold">
         <Icon :name="pill.icon" size="13" class="shrink-0" />
-        <span class="tnum whitespace-nowrap">{{ pill.text }}</span>
-      </span>
+        <span class="tnum">{{ pill.text }}</span>
+      </ScBadge>
     </div>
 
     <p
       v-if="state === 'open'"
-      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed"
-      style="color: var(--warn)"
+      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-warn"
     >
       <Icon name="lucide:triangle-alert" size="13" class="mt-0.5 shrink-0" />
       <span>開放時間已經過了,狀態還是「待訂」。訂到了或放棄了,記得回來確認一下。</span>
@@ -305,8 +287,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
     <p
       v-if="bookedMissingTime"
-      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed"
-      style="color: var(--warn)"
+      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-warn"
     >
       <Icon name="lucide:calendar-off" size="13" class="mt-0.5 shrink-0" />
       <span>標成已訂到,但沒填訂到哪一餐。按「改訂位」補上時間。</span>
@@ -314,13 +295,13 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
     <p
       v-else-if="bookedPast"
-      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-[var(--text-muted)]"
+      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground"
     >
       <Icon name="lucide:check" size="13" class="mt-0.5 shrink-0" />
       <span>這一餐已經過了。</span>
     </p>
 
-    <p v-if="reservation.note" class="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
+    <p v-if="reservation.note" class="mt-2 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
       {{ reservation.note }}
     </p>
 
@@ -330,120 +311,65 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
         :href="reservation.url"
         target="_blank"
         rel="noopener noreferrer"
-        class="inline-flex min-h-9 items-center gap-1.5 rounded-lg pr-2 text-xs font-medium
-               text-[var(--brand)] transition active:scale-[0.98]"
+        class="inline-flex min-h-11 items-center gap-1.5 rounded-lg pr-2 text-xs font-medium underline
+               underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <Icon name="lucide:external-link" size="14" class="shrink-0" />
         <span class="max-w-[12rem] truncate">{{ linkLabel }}</span>
       </a>
 
-      <span class="inline-flex items-center gap-1 text-xs text-[var(--text-muted)]">
+      <span class="inline-flex items-center gap-1 text-xs text-muted-foreground">
         <Icon name="lucide:bell" size="13" class="shrink-0" />
         {{ remindText }}
       </span>
 
-      <span v-if="remindedAt" class="tnum inline-flex items-center gap-1 text-xs text-[var(--text-muted)]">
+      <span v-if="remindedAt" class="tnum inline-flex items-center gap-1 text-xs text-muted-foreground">
         <Icon name="lucide:check" size="13" class="shrink-0" />
         {{ remindedAt }}
       </span>
     </div>
 
     <!-- ── 動作 ── -->
-    <div class="mt-2.5 flex flex-wrap gap-1.5 border-t pt-2.5" style="border-color: var(--border)">
-      <button
+    <div class="mt-2.5 flex flex-wrap items-center gap-1.5 border-t pt-2.5">
+      <UiAppButton
         v-if="reservation.status !== 'booked'"
-        type="button" class="act act-primary" :disabled="busy"
+        variant="outline" size="sm" icon="lucide:circle-check" :disabled="busy"
         @click="emit('book')"
       >
-        <Icon name="lucide:circle-check" size="14" class="shrink-0" />
         我訂到了
-      </button>
+      </UiAppButton>
 
-      <button
+      <UiAppButton
         v-if="reservation.status === 'booked'"
-        type="button" class="act" :disabled="busy"
+        variant="outline" size="sm" icon="lucide:calendar-cog" :disabled="busy"
         @click="emit('edit')"
       >
-        <Icon name="lucide:calendar-cog" size="14" class="shrink-0" />
         改訂位
-      </button>
+      </UiAppButton>
 
-      <button
+      <UiAppButton
         v-if="reservation.status === 'pending'"
-        type="button" class="act" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:pencil" :disabled="busy"
         @click="emit('edit')"
       >
-        <Icon name="lucide:pencil" size="14" class="shrink-0" />
         編輯
-      </button>
+      </UiAppButton>
 
-      <span class="flex-1" />
-
-      <button
+      <UiAppButton
         v-if="reservation.status !== 'cancelled'"
-        type="button" class="act act-muted" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:ban" class="ml-auto text-muted-foreground" :disabled="busy"
         @click="emit('cancel')"
       >
-        <Icon name="lucide:ban" size="14" class="shrink-0" />
         取消
-      </button>
+      </UiAppButton>
 
-      <button
+      <UiAppButton
         v-else
-        type="button" class="act" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:rotate-ccw" class="ml-auto" :disabled="busy"
         @click="emit('reopen')"
       >
-        <Icon name="lucide:rotate-ccw" size="14" class="shrink-0" />
         改回待訂
-      </button>
+      </UiAppButton>
     </div>
   </article>
 </template>
-
-<style scoped>
-/* 顏色一律走 main.css 的變數,深色模式自動跟著換。 */
-.act {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  min-height: 36px;
-  padding-inline: 0.625rem;
-  border-radius: 0.625rem;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text);
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
-}
-.act:active {
-  transform: scale(0.97);
-}
-.act:disabled {
-  opacity: 0.5;
-  pointer-events: none;
-}
-.act-primary {
-  border-color: transparent;
-  background: color-mix(in oklab, var(--credit) 15%, transparent);
-  color: var(--credit);
-}
-.act-muted {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-muted);
-}
-@media (hover: hover) {
-  .act-muted:hover {
-    color: var(--debit);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .act {
-    transition: none;
-  }
-  .act:active {
-    transform: none;
-  }
-}
-</style>

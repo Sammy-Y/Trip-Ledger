@@ -77,35 +77,7 @@ const SHARE_UI: Record<ShareState, { icon: string; label: string; short: string;
 };
 const shareUi = computed(() => SHARE_UI[shareState.value]);
 
-/** navigator.clipboard 只在 HTTPS / localhost 可用,失敗就走 execCommand 後路 */
-async function writeClipboard(text: string): Promise<boolean> {
-  try {
-    if (!navigator.clipboard?.writeText) return false;
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function legacyCopy(text: string): boolean {
-  try {
-    const el = document.createElement('textarea');
-    el.value = text;
-    el.setAttribute('readonly', '');
-    el.style.position = 'fixed';
-    el.style.top = '0';
-    el.style.opacity = '0';
-    document.body.appendChild(el);
-    el.select();
-    el.setSelectionRange(0, text.length);
-    const ok = document.execCommand('copy');
-    document.body.removeChild(el);
-    return ok;
-  } catch {
-    return false;
-  }
-}
+const { copyText } = useShareText();
 
 /**
  * 分享用的網址。
@@ -124,7 +96,7 @@ const shareHref = computed<string | null>(() => {
 async function copyShareLink(): Promise<void> {
   const url = shareHref.value;
   if (!url) return;
-  const ok = (await writeClipboard(url)) || legacyCopy(url);
+  const ok = await copyText(url);
   shareState.value = ok ? 'copied' : 'error';
   clearTimeout(shareTimer);
   shareTimer = setTimeout(() => {
