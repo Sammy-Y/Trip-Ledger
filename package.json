@@ -21,7 +21,9 @@
     "test:access": "node --experimental-strip-types test/api.access.test.ts",
     "test:edit": "node --experimental-strip-types test/api.edit.test.ts",
     "test:pot": "node --experimental-strip-types test/api.pot.test.ts",
-    "test:fx": "node --experimental-strip-types test/api.fx.test.ts"
+    "test:fx": "node --experimental-strip-types test/api.fx.test.ts",
+    "test:settlements": "node --experimental-strip-types test/api.settlements.test.ts",
+    "test:lib": "node --experimental-strip-types test/app-lib.test.ts"
   },
   "dependencies": {
     "nuxt": "^4.5.2",
