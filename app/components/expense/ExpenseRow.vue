@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Expense } from '~~/shared/types';
+import { isPlaceholderDescription } from '~/lib/expense';
 
 /**
  * 支出列表的一列(可點開明細)。
@@ -9,7 +10,8 @@ import type { Expense } from '~~/shared/types';
  * 不能只印一個名字 —— 那會讓人誤以為付款人就是唯一的使用者。
  *
  * 手機:兩行(說明 / 付款人 · 分攤 · 付款方式)+ 右側金額。
- * md 以上:攤平成表格式的欄位,掃視一整趟旅程時比較快。
+ * lg 以上:攤平成表格式的欄位,掃視一整趟旅程時比較快。
+ * 768–1023 扣掉側邊欄放不下固定欄寬(說明欄會被壓成 0),所以沿用兩行版。
  */
 const props = withDefaults(defineProps<{
   expense: Expense;
@@ -46,7 +48,9 @@ const leadName = computed(() => {
   const line = primary ?? backup;
   return line ? nameOf(line.member_id) : '';
 });
-const leadInitial = computed(() => (leadName.value ? [...leadName.value][0]! : '?'));
+
+/** 記帳時沒填說明、由前端代填的「未命名 HH:mm」 */
+const needsDescription = computed(() => isPlaceholderDescription(props.expense.description));
 
 const payerText = computed(() => {
   const list = payers.value;
@@ -95,7 +99,7 @@ const settledLabel = computed(() => (
 <template>
   <button
     type="button"
-    class="exp-row"
+    class="group/row flex min-h-15 w-full items-center gap-3 px-3.5 max-[359px]:gap-2.5 max-[359px]:px-3 py-2.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted aria-expanded:bg-muted/60 motion-reduce:transition-none lg:grid lg:grid-cols-[2.25rem_minmax(0,1fr)_7rem_6rem_3.75rem_9.5rem_1rem]"
     :aria-expanded="expanded"
     :aria-controls="detailId"
     @click="$emit('toggle')"
@@ -108,13 +112,15 @@ const settledLabel = computed(() => (
       但前半段是**看得見的標記**,少了它使用者根本不知道哪幾筆已經算過。
       文案(aria-label / title)刻意不寫「已結清」:章是蓋在支出上,
       而債是由那個回合的轉帳「整批」清掉的,不是一筆一筆對應。
-      為什麼從描述後面的標籤改成列首的鎖,見下方 .lock 的說明。
+
+      放在列首而不是描述後面:描述長度每列不同,手機上又會 truncate,
+      跟在後面的標籤會飄、也會第一個被擠掉。疊在頭像上不佔寬度,沒蓋章的列也不會位移。
     -->
-    <span class="lead">
-      <span class="avatar" aria-hidden="true">{{ leadInitial }}</span>
+    <span class="relative size-9 shrink-0">
+      <UiPersonAvatar :name="leadName || '?'" size="lg" />
       <span
         v-if="expense.settlement_round_id"
-        class="lock"
+        class="absolute -right-0.5 -bottom-0.5 grid size-[0.9375rem] place-items-center rounded-full bg-foreground text-background ring-2 ring-card"
         role="img"
         :aria-label="settledLabel"
         :title="settledLabel"
@@ -124,197 +130,52 @@ const settledLabel = computed(() => (
     </span>
 
     <span class="min-w-0 flex-1 text-left">
-      <span class="flex items-baseline gap-1.5">
-        <span class="truncate text-[0.9375rem] leading-tight font-medium text-[var(--text)]">
+      <!-- 放不下時標籤換行,說明本身先拿到整行寬度 -->
+      <span class="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        <span
+          class="max-w-full truncate text-[0.9375rem] leading-tight font-medium"
+          :class="needsDescription ? 'text-muted-foreground' : 'text-foreground'"
+        >
           {{ expense.description || '未填說明' }}
         </span>
-        <span v-if="expense.category" class="chip shrink-0">{{ expense.category }}</span>
+        <ScBadge v-if="needsDescription" variant="outline" class="text-muted-foreground">待補說明</ScBadge>
+        <ScBadge v-if="expense.category" variant="neutral">{{ expense.category }}</ScBadge>
       </span>
 
       <!-- 手機:付款人 · 分攤 · 付款方式 擠在第二行 -->
-      <span class="mt-1 flex items-center gap-1.5 text-xs leading-none text-[var(--text-muted)] md:hidden">
-        <span class="truncate">{{ metaParts.join(' · ') }}</span>
-        <span class="method shrink-0">
+      <span class="mt-1 flex items-center gap-1.5 text-xs leading-none text-muted-foreground lg:hidden">
+        <span class="truncate py-px">{{ metaParts.join(' · ') }}</span>
+        <span class="inline-flex shrink-0 items-center gap-0.5 text-[0.6875rem] whitespace-nowrap">
           <Icon :name="method.icon" size="11" />
-          {{ method.label }}
+          <span class="max-[359px]:sr-only">{{ method.label }}</span>
         </span>
       </span>
     </span>
 
-    <!-- md 以上:攤成欄位 -->
-    <span class="col-payer hidden truncate text-xs text-[var(--text-muted)] md:block">
+    <!-- lg 以上:攤成欄位。用 grid 固定軌道,金額寬度不同時各欄才不會左右跑 -->
+    <span class="hidden min-w-0 truncate text-xs text-muted-foreground lg:block">
       {{ payerText }}
     </span>
-    <span class="col-share hidden truncate text-xs text-[var(--text-muted)] md:block">
+    <span class="hidden min-w-0 truncate text-xs text-muted-foreground lg:block">
       {{ shareText }}
     </span>
-    <span class="col-method hidden md:block">
-      <span class="method">
+    <span class="hidden min-w-0 lg:block">
+      <span class="inline-flex items-center gap-0.5 text-[0.6875rem] whitespace-nowrap text-muted-foreground">
         <Icon :name="method.icon" size="11" />
         {{ method.label }}
       </span>
     </span>
 
-    <span class="col-amount text-right">
+    <span class="min-w-0 justify-self-end text-right">
       <UiMoney :minor="expense.amount_minor" :currency="expense.currency" />
     </span>
 
     <Icon
       name="lucide:chevron-down"
       size="16"
-      class="shrink-0 text-[var(--text-muted)] transition-transform duration-200"
+      class="shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none"
       :class="expanded ? 'rotate-180' : ''"
       aria-hidden="true"
     />
   </button>
 </template>
-
-<style scoped>
-/* 顏色全部走 main.css 的 CSS 變數,深色模式自動跟著換。 */
-
-.exp-row {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 0.75rem;
-  min-height: 60px; /* 遠超 44px 的 tap target */
-  padding: 0.625rem 0.875rem;
-  text-align: left;
-  transition: background-color 0.15s ease;
-}
-
-/*
- * md 以上是表格式排版,所以用 grid 而不是 flex。
- *
- * 用 flex 的話,金額欄寬度會隨內容變動(「¥99」對上「NT$22,596.00」差很多),
- * 而寬度的變化會被 flex-1 的說明欄吸收 —— 結果是「付款人 / 分攤 / 付款方式」
- * 這三欄在每一列都落在不同的水平位置,整排看起來是歪的。
- * grid 把每一欄釘在固定軌道上,不管內容多長都對齊。
- *
- * 金額欄 9.5rem 是為了容納最長的情況(NT$ + 千分位 + 兩位小數,如 NT$22,596.00)。
- */
-@media (min-width: 768px) {
-  .exp-row {
-    display: grid;
-    grid-template-columns:
-      2.25rem          /* 頭像 */
-      minmax(0, 1fr)   /* 說明(唯一會伸縮的欄) */
-      7rem             /* 付款人 */
-      6rem             /* 分攤 */
-      3.75rem          /* 現金 / 刷卡 */
-      9.5rem           /* 金額 */
-      1rem;            /* 展開箭頭 */
-  }
-}
-
-.col-payer,
-.col-share,
-.col-method {
-  min-width: 0;
-}
-.col-amount {
-  min-width: 0;
-  justify-self: end;
-}
-@media (hover: hover) {
-  .exp-row:hover {
-    background: var(--bg-sunken);
-  }
-}
-.exp-row:active {
-  background: var(--bg-sunken);
-}
-.exp-row[aria-expanded='true'] {
-  background: var(--bg-sunken);
-}
-
-/*
- * 頭像 + 鎖。
- *
- * 鎖以前是描述文字後面的一個「已結算」標籤,所以它的 x 位置跟著描述長度跑,
- * 每一列都不一樣 —— 右邊的付款人 / 分攤 / 付款方式 / 金額全是對齊的欄,
- * 只有它在文字流裡漂,整排看起來是歪的。而且手機上描述會 truncate,
- * 標籤跟在後面第一個被擠掉,最需要看到「這筆不能改」的地方反而看不到。
- *
- * 解法是把它移到列首。疊在頭像上(而不是自己佔一欄)有兩個好處:
- *  1. 一列的水平空間一分都沒少 —— 手機上那 20px 要留給描述。
- *  2. 沒蓋章的列不會因為少一個欄位而整排位移 —— 佔位問題根本不存在,
- *     因為頭像那一欄本來就固定 2.25rem,鎖是疊上去的。
- * 語意上也對:列首的鎖就是「這列鎖住了」,和明細裡「不能編輯 / 刪除」是同一件事。
- */
-.lead {
-  position: relative;
-  flex-shrink: 0;
-  width: 2.25rem;
-  height: 2.25rem;
-}
-.avatar {
-  display: grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 999px;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  background: color-mix(in oklab, var(--brand) 14%, transparent);
-  color: var(--brand);
-}
-.lock {
-  position: absolute;
-  right: -0.125rem;
-  bottom: -0.125rem;
-  display: grid;
-  place-items: center;
-  width: 0.9375rem;
-  height: 0.9375rem;
-  border-radius: 999px;
-  background: var(--credit);
-  color: var(--brand-text);
-  /* 描邊用列的底色,鎖才不會和頭像糊在一起 */
-  box-shadow: 0 0 0 2px var(--bg-elevated);
-}
-/* 展開 / hover 時列底色變 sunken,描邊要跟著換,不然會看到一圈殘留的白邊 */
-.exp-row[aria-expanded='true'] .lock {
-  box-shadow: 0 0 0 2px var(--bg-sunken);
-}
-@media (hover: hover) {
-  .exp-row:hover .lock {
-    box-shadow: 0 0 0 2px var(--bg-sunken);
-  }
-}
-
-/* 分類標籤 */
-.chip {
-  padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
-  font-size: 0.625rem;
-  line-height: 1.4;
-  background: var(--bg-sunken);
-  color: var(--text-muted);
-}
-/* 展開 / hover 時列背景會變成 sunken,標籤要換個底色才看得出層次 */
-.exp-row[aria-expanded='true'] .chip {
-  background: var(--bg);
-}
-@media (hover: hover) {
-  .exp-row:hover .chip {
-    background: var(--bg);
-  }
-}
-
-/* 現金 / 刷卡 */
-.method {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.1875rem;
-  white-space: nowrap;
-  font-size: 0.625rem;
-  color: var(--text-muted);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .exp-row {
-    transition: none;
-  }
-}
-</style>
