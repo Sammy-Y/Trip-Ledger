@@ -37,7 +37,6 @@
     "@nuxt/icon": "2.5.1",
     "@tailwindcss/vite": "4.3.3",
     "@vite-pwa/nuxt": "^1.1.1",
-    "@vue/compiler-sfc": "^3.5.42",
     "@vueuse/core": "14.4.0",
     "@vueuse/nuxt": "14.4.0",
     "class-variance-authority": "^0.7.1",

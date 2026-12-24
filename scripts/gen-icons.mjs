@@ -8,7 +8,7 @@
  *
  *   node scripts/gen-icons.mjs
  *
- * 設計:圓角方形品牌底色 + 白色「被切開的圓」。
+ * 設計:圓角方形墨色底 + 白色「被切開的圓」。
  * 圓被一條斜線分成兩塊、兩塊亮度不同 —— 這正是這個 App 在做的事:
  * 一筆錢分成不相等的兩份。幾何圖形在 16px 的 favicon 也還讀得出來。
  */
@@ -56,7 +56,7 @@ function encodePng(w, h, rgba) {
   ]);
 }
 
-// ── 色彩:main.css 的 --brand 是 oklch,這裡轉成 sRGB ────────
+// ── 色彩:main.css 的 token 是 oklch,這裡轉成 sRGB ──────────
 function oklchToRgb(L, C, Hdeg) {
   const h = (Hdeg * Math.PI) / 180;
   const a = C * Math.cos(h), b = C * Math.sin(h);
@@ -75,10 +75,8 @@ function oklchToRgb(L, C, Hdeg) {
   });
 }
 
-// --brand: oklch(0.55 0.16 250) —— 和 UI 同一個藍
-const BRAND = oklchToRgb(0.55, 0.16, 250);
-// 底色做一點漸層,平面色在大尺寸下太死
-const BRAND_TOP = oklchToRgb(0.62, 0.17, 255);
+// --primary: oklch(0.205 0 0),#171717 —— 和 UI 同一個墨色
+const INK = oklchToRgb(0.205, 0, 0);
 
 // ── 繪製 ────────────────────────────────────────────────────
 /**
@@ -118,11 +116,7 @@ function draw(size, { inset = 0, bleed = false } = {}) {
     for (let x = 0; x < S; x++) {
       if (!inBox(x + 0.5, y + 0.5)) continue;
 
-      // 背景漸層(左上亮 → 右下深)
-      const t = (x / S) * 0.35 + (y / S) * 0.65;
-      let r = BRAND_TOP[0] + (BRAND[0] - BRAND_TOP[0]) * t;
-      let g = BRAND_TOP[1] + (BRAND[1] - BRAND_TOP[1]) * t;
-      let b = BRAND_TOP[2] + (BRAND[2] - BRAND_TOP[2]) * t;
+      let [r, g, b] = INK;
 
       const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
       const dist = Math.hypot(dx, dy);

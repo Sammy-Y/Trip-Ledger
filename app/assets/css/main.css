@@ -1,5 +1,5 @@
 @import "tailwindcss";
-/* shadcn-vue 元件的進出場動畫(animate-in / fade-in / accordion-down…) */
+/* shadcn-vue 元件的進出場動畫(animate-in / fade-in / zoom-in…) */
 @import "tw-animate-css";
 
 /**
@@ -126,19 +126,6 @@
     --warn-foreground:        oklch(0.985 0 0);
 
     --safe-b:                 env(safe-area-inset-bottom, 0px);
-
-    /*
-     * ⚠️ 暫時的舊名稱 → 新 token 對照。
-     * 只是為了讓還沒改寫的元件繼續能用;新程式不要再用這些,全部改寫完就整段刪掉。
-     */
-    --bg:           var(--background);
-    --bg-elevated:  var(--card);
-    --bg-sunken:    var(--muted);
-    --text:         var(--foreground);
-    --text-muted:   var(--muted-foreground);
-    --brand:        var(--primary);
-    --brand-text:   var(--primary-foreground);
-    --radius-card:  calc(var(--radius) * 1.4);
   }
 
   /* shadcn 元件假設「沒指定顏色的 border」就是 hairline */
@@ -155,29 +142,4 @@
   /* 數字一律等寬對齊，金額欄才不會跳動 */
   .tnum { font-variant-numeric: tabular-nums; }
   button, a { -webkit-tap-highlight-color: transparent; }
-}
-
-@layer components {
-  .card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-  }
-  .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4
-           font-medium transition active:scale-[0.98] disabled:opacity-40
-           disabled:pointer-events-none;
-    min-height: 44px;   /* 手機 tap target 下限 */
-  }
-  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
-  .btn-ghost   { background: var(--muted); color: var(--foreground); }
-  .field {
-    @apply w-full rounded-xl px-3 outline-none transition;
-    min-height: 44px;
-    background: var(--muted);
-    border: 1px solid var(--input);
-    color: var(--foreground);
-  }
-  .field:focus { border-color: var(--primary); }
-  .label { @apply block text-sm font-medium mb-1.5; color: var(--muted-foreground); }
 }
