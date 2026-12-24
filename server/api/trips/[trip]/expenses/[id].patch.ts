@@ -3,6 +3,7 @@ import { requireTrip } from '../../../../utils/trip';
 import { rateOn } from '../../../../utils/fx';
 import { toMinor, formatMoney } from '../../../../utils/money';
 import { splitEqually, splitByShares } from '../../../../utils/settle';
+import { parseExpenseInput } from '../../../../utils/expense-input';
 
 /**
  * 編輯支出。
@@ -32,29 +33,10 @@ import { splitEqually, splitByShares } from '../../../../utils/settle';
  * findUnbalancedExpenses 判成付款與分攤對不上 —— 更糟的是在被發現以前,
  * 結算算出來的每個人淨額都是錯的,而畫面上完全看不出來。
  */
-type Body = {
-  kind: 'shared' | 'personal';
-  description: string;
-  category?: string;
-  currency: string;
-  amount: number;
-  payment_method?: 'cash' | 'card';
-  spent_at: string;
-  note?: string;
-  fx_rate_override?: number;
-  /** 換匯加成(%)。不給就用 runtimeConfig 的預設(刷卡手續費 / 現金價差)。 */
-  fx_markup_pct?: number;
-  payers: Array<{ member_id: string; amount?: number }>;
-  split:
-    | { mode: 'equal'; members: string[] }
-    | { mode: 'shares'; shares: Record<string, number> }
-    | { mode: 'exact'; amounts: Record<string, number> };
-};
-
 export default defineEventHandler(async (event) => {
   const dbh = db(event);
   const trip = await requireTrip(event, dbh);
-  const b = await readBody<Body>(event);
+  const body = await readBody(event);
   const cfg = useRuntimeConfig(event);
 
   const id = getRouterParam(event, 'id');
@@ -107,19 +89,10 @@ export default defineEventHandler(async (event) => {
   if (!target) throw createError({ statusCode: 404, statusMessage: '找不到這筆支出' });
   if (target.round_seq != null) throw stampedError(target);
 
-  // ── 以下驗證與 POST expenses 完全相同 ───────────────────────
-  if (!b?.description || !b?.currency || !b?.amount) {
-    throw createError({ statusCode: 400, statusMessage: 'description / currency / amount required' });
-  }
-  if (!b.payers?.length) {
-    throw createError({ statusCode: 400, statusMessage: '至少要有一個付款人' });
-  }
-  if (!b.split?.mode) {
-    throw createError({ statusCode: 400, statusMessage: '缺少分攤方式(split)' });
-  }
-
-  const amountMinor = toMinor(b.amount, b.currency);
-  const spentDate = (b.spent_at || new Date().toISOString()).slice(0, 10);
+  // ── 以下驗證與 POST expenses 完全相同(輸入檢查共用 utils/expense-input.ts)──
+  const b = await parseExpenseInput(dbh, body, trip.base_currency);
+  const { amountMinor, method } = b;
+  const spentDate = b.spentAt.slice(0, 10);
 
   // ── 匯率:只有這三種情況才重新 snapshot ─────────────────────────
   //
@@ -155,21 +128,11 @@ export default defineEventHandler(async (event) => {
     || spentDate !== prevDate
     || target.fx_rate == null;
   const fx = resnapshot
-    ? await rateOn(dbh, trip.base_currency, b.currency, spentDate)
+    ? await rateOn(dbh, trip.base_currency, b.currency, spentDate, cfg.fxBase as string)
     : { rate: target.fx_rate, date: target.fx_rate_date, source: target.fx_rate_source };
-  const method = b.payment_method ?? 'cash';
-  const defaultMarkup = Number(method === 'card' ? cfg.cardFeePct : cfg.cashSpreadPct);
-  let markup: number;
-  if (b.currency === trip.base_currency) {
-    markup = 0;
-  } else if (b.fx_markup_pct == null) {
-    markup = defaultMarkup;
-  } else {
-    markup = Number(b.fx_markup_pct);
-    if (!Number.isFinite(markup) || markup < 0 || markup > 100) {
-      throw createError({ statusCode: 400, statusMessage: 'fx_markup_pct 必須是 0 到 100 之間的數字' });
-    }
-  }
+  // 外幣:有給就用給的(刷卡手續費各家不同,使用者最清楚自己那張卡),
+  // 沒給才退回 runtimeConfig 的預設值。本位幣在 parseExpenseInput 裡已經歸零。
+  const markup = b.markup ?? Number(method === 'card' ? cfg.cardFeePct : cfg.cashSpreadPct);
 
   let shares: Map<string, number>;
   if (b.split.mode === 'equal') shares = splitEqually(amountMinor, b.split.members);
@@ -297,9 +260,9 @@ export default defineEventHandler(async (event) => {
          fx_rate_override = ?12, fx_markup_pct = ?13, spent_at = ?14, note = ?15
        WHERE id = ?1 AND trip_id = ?2 AND settlement_round_id IS NULL`,
     ).bind(
-      id, trip.id, b.kind, b.description, b.category ?? null, b.currency, amountMinor,
+      id, trip.id, b.kind, b.description, b.category, b.currency, amountMinor,
       method, fx?.rate ?? null, fx?.date ?? null, fx?.source ?? null,
-      b.fx_rate_override ?? null, markup, b.spent_at, b.note ?? null,
+      b.fxRateOverride, markup, b.spentAt, b.note,
     ),
 
     // 子表沒有 trip_id 欄位,但「刪別趟的列」這件事仍然必須不可能發生 ——
