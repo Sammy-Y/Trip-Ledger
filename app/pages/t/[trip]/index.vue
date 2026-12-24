@@ -60,6 +60,10 @@ const TABS = [
 
 const activeTrack = computed(() => (tab.value === 'shared' ? sharedTrack : personalTrack));
 const activeList = computed<Expense[]>(() => (tab.value === 'shared' ? sharedList.value : personalList.value));
+/** 抓失敗時清單是空的,那不代表 0 筆 */
+function failed(kind: Kind): boolean {
+  return !!messageOf((kind === 'shared' ? sharedTrack : personalTrack).error.value);
+}
 function countOf(kind: Kind): number {
   return (kind === 'shared' ? sharedList.value : personalList.value).length;
 }
@@ -89,8 +93,10 @@ function toggle(id: string): void {
 }
 
 async function retry(): Promise<void> {
+  // 兩軌都重抓:只抓目前這一軌的話,另一軌失敗時摘要與徽章會一直是空的
   await Promise.all([
-    activeTrack.value.refresh({ dedupe: 'cancel' }),
+    sharedTrack.refresh({ dedupe: 'cancel' }),
+    personalTrack.refresh({ dedupe: 'cancel' }),
     balanceState.refresh({ dedupe: 'cancel' }),
   ]);
 }
@@ -601,7 +607,8 @@ async function confirmDelete(): Promise<void> {
             </ul>
             <p v-else class="text-2xl leading-tight font-semibold text-muted-foreground">—</p>
 
-            <p class="mt-1 text-[0.6875rem] text-muted-foreground">{{ track.hint }}</p>
+            <p v-if="failed(track.kind)" class="mt-1 text-[0.6875rem] text-debit">載入失敗</p>
+            <p v-else class="mt-1 text-[0.6875rem] text-muted-foreground">{{ track.hint }}</p>
           </div>
         </div>
 
@@ -674,7 +681,7 @@ async function confirmDelete(): Promise<void> {
         <ScTabsTrigger v-for="item in TABS" :key="item.kind" :value="item.kind">
           <Icon :name="item.icon" size="15" class="shrink-0" />
           <span>{{ item.label }}</span>
-          <ScBadge variant="neutral" class="tnum">{{ countOf(item.kind) }}</ScBadge>
+          <ScBadge v-if="!failed(item.kind)" variant="neutral" class="tnum">{{ countOf(item.kind) }}</ScBadge>
         </ScTabsTrigger>
       </ScTabsList>
 

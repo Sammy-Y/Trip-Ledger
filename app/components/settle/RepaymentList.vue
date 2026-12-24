@@ -60,8 +60,9 @@ const rows = computed(() => props.settlements.map((s) => {
 
 <template>
   <section v-if="rows.length || error" class="space-y-2.5" aria-label="已還款紀錄">
-    <UiNotice v-if="error" tone="debit" title="載不到已還款紀錄">
-      {{ error }}
+    <!-- 重抓失敗時頁面會留著上一次的清單,要講清楚那不是最新的 -->
+    <UiNotice v-if="error" tone="debit" :title="rows.length ? '已還款紀錄重新載入失敗' : '載不到已還款紀錄'">
+      {{ error }}<template v-if="rows.length">(下面是上一次拿到的清單)</template>
       <template #action>
         <UiAppButton size="sm" variant="outline" icon="lucide:rotate-cw" :loading="retrying" @click="emit('retry')">
           再試一次

@@ -2,7 +2,7 @@
 /**
  * 成員管理 + 分享連結。
  *
- * 「刪除」刻意只開放給沒有帳的成員 —— server 會擋(見 members/[id].delete.ts):
+ * 「刪除」刻意只開放給沒有帳(支出、還款、換匯)的成員 —— server 會擋(見 members/[id].delete.ts):
  * expense_payers / expense_shares 對 members 是 ON DELETE CASCADE,
  * 有帳的人被刪掉會讓分攤金額無聲對不上,結算從此算錯而且沒有錯誤訊息。
  * 所以「打錯字」用改名解決,刪除只留給「這個人根本不該在名單裡」。
@@ -12,11 +12,14 @@ import type { Member } from '~~/shared/types';
 const route = useRoute();
 const tripId = computed(() => String(route.params.trip ?? ''));
 const {
-  members, pot, people, pending, error: loadError, refresh, shareUrl, isOwner, orphan,
+  trip, members, pot, people, pending, error: loadError, refresh, shareUrl, isOwner, orphan,
 } = useTrip(tripId);
 const api = useApi();
 const toast = useToast();
 const { copyText } = useShareText();
+
+/** 旅程還沒到手:有沒有公費、能不能分享都還不知道,不能先畫出來 */
+const firstLoad = computed(() => pending.value && !trip.value);
 
 const errorMessage = ref<string | null>(null);
 
@@ -154,11 +157,13 @@ async function copyLink() {
       </UiAppButton>
     </UiEmptyState>
 
+    <div v-else-if="firstLoad" class="rounded-2xl border bg-card p-4">
+      <UiLoadingBlock :rows="3" variant="plain" :amount="false" label="成員載入中" />
+    </div>
+
     <template v-else>
       <div class="rounded-2xl border bg-card p-4">
-        <UiLoadingBlock v-if="pending && !members.length" :rows="3" variant="plain" :amount="false" />
-
-        <ul v-else-if="members.length" class="divide-y">
+        <ul v-if="members.length" class="divide-y">
           <li v-for="m in members" :key="m.id" class="flex items-center gap-2 py-2.5">
             <UiPersonAvatar :name="m.name" :pot="!!m.is_pot" size="lg" class="mr-1" />
 
@@ -216,7 +221,7 @@ async function copyLink() {
           {{ errorMessage }}
         </UiNotice>
         <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
-          已經有支出或還款紀錄的成員不能刪除 —— 那會讓分攤金額對不上、結算算錯。
+          已經有支出、還款或換匯紀錄的成員不能刪除 —— 那會讓分攤金額對不上、結算算錯。
           名字打錯的話用改名就好,改了之後所有既有紀錄都會跟著顯示新名字。
         </p>
       </div>

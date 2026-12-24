@@ -330,10 +330,11 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
     </div>
 
     <!-- ── 動作 ── -->
+    <!-- 320 寬要把三顆排成一列:只收左右內距,文字留著 -->
     <div class="mt-2.5 flex flex-wrap items-center gap-1.5 border-t pt-2.5">
       <UiAppButton
         v-if="reservation.status !== 'booked'"
-        variant="outline" size="sm" icon="lucide:circle-check" :disabled="busy"
+        variant="outline" size="sm" icon="lucide:circle-check" class="max-[359px]:px-2" :disabled="busy"
         @click="emit('book')"
       >
         我訂到了
@@ -341,7 +342,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
       <UiAppButton
         v-if="reservation.status === 'booked'"
-        variant="outline" size="sm" icon="lucide:calendar-cog" :disabled="busy"
+        variant="outline" size="sm" icon="lucide:calendar-cog" class="max-[359px]:px-2" :disabled="busy"
         @click="emit('edit')"
       >
         改訂位
@@ -349,7 +350,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
       <UiAppButton
         v-if="reservation.status === 'pending'"
-        variant="plain" size="sm" icon="lucide:pencil" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:pencil" class="max-[359px]:px-2" :disabled="busy"
         @click="emit('edit')"
       >
         編輯
@@ -357,7 +358,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
       <UiAppButton
         v-if="reservation.status !== 'cancelled'"
-        variant="plain" size="sm" icon="lucide:ban" class="ml-auto text-muted-foreground" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:ban" class="ml-auto text-muted-foreground max-[359px]:px-2" :disabled="busy"
         @click="emit('cancel')"
       >
         取消
@@ -365,7 +366,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
       <UiAppButton
         v-else
-        variant="plain" size="sm" icon="lucide:rotate-ccw" class="ml-auto" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:rotate-ccw" class="ml-auto max-[359px]:px-2" :disabled="busy"
         @click="emit('reopen')"
       >
         改回待訂

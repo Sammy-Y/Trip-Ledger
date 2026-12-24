@@ -306,6 +306,7 @@ const seen = ref(new Set(props.members.map(m => m.id)));
           :label="m.name"
           @update:model-value="toggleJoined(m.id)"
         >
+          <span class="line-clamp-2 break-words whitespace-normal">{{ m.name }}</span>
           <template v-if="isJoined(m.id) && hasAmount" #trailing>
             <UiMoney :minor="preview[m.id] ?? 0" :currency="currency" size="sm" />
           </template>
@@ -344,7 +345,7 @@ const seen = ref(new Set(props.members.map(m => m.id)));
             :prefix="symbol"
             :step="step"
             min="0"
-            placeholder="0"
+            placeholder="未填"
             :aria-label="`${m.name} 分攤多少`"
             @update:model-value="setAmount(m.id, $event)"
           />

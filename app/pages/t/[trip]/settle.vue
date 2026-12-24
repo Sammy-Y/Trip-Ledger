@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ComputedRef, Ref } from 'vue';
 import type {
   Balance, Net, RoundPreview, RoundPreviewBlock, SettlementRound, Transfer,
 } from '~~/shared/types';
@@ -74,6 +75,22 @@ const potId = computed<string | null>(() => pot.value?.id ?? null);
 const potName = computed(() => pot.value?.name ?? '公費');
 
 // ── 資料 ──────────────────────────────────────────────────────
+/**
+ * 留住最後一次成功的結果。useAsyncData 重抓失敗時會把 data 重設成 default(),
+ * 直接讀 data 的話,斷線按一下「重新計算」整頁數字就不見了。
+ * 結果綁著抓它時的 key:換旅程(或換一輪)立刻讀不到,絕不拿別趟的數字頂著。
+ */
+function useLastGood<T>(
+  state: { data: Readonly<Ref<unknown>>; status: Readonly<Ref<string>> },
+  key: () => string,
+): ComputedRef<T | null> {
+  const last = shallowRef<{ key: string; value: T } | null>(null);
+  watch([state.status, state.data], ([status, value]) => {
+    if (status === 'success' && value != null) last.value = { key: key(), value: value as T };
+  }, { immediate: true });
+  return computed(() => (last.value?.key === key() ? last.value.value : null));
+}
+
 // 以 tripId 當 key,和 useTrip 同一套做法:tripId 變了自動重抓。
 const balanceState = useAsyncData<Balance | null>(
   () => `balance:${tripId.value}`,
@@ -86,7 +103,7 @@ const balanceState = useAsyncData<Balance | null>(
   },
 );
 
-const balance = computed<Balance | null>(() => balanceState.data.value ?? null);
+const balance = useLastGood<Balance>(balanceState, () => tripId.value);
 /** 第一次載入(還沒有任何資料)才顯示骨架;refresh 時保留舊數字不要跳空 */
 const firstLoad = computed(() => balanceState.status.value === 'pending' && !balance.value);
 const loadError = computed<string | null>(() => {
@@ -95,6 +112,8 @@ const loadError = computed<string | null>(() => {
   if (!e || isAbortError(e)) return null;
   return api.errorMessage(e);
 });
+/** 畫面上的淨額與轉帳建議是舊的(重抓失敗) */
+const balanceStale = computed(() => !!loadError.value && !!balance.value);
 
 // ── 結算回合 ──────────────────────────────────────────────────
 /**
@@ -178,10 +197,14 @@ interface RoundDetail {
   }>;
 }
 
-const preview = computed<RoundPreview | null>(() => previewState.data.value ?? null);
+const preview = useLastGood<RoundPreview>(previewState, () => tripId.value);
 const previewBlocks = computed<RoundPreviewBlock[]>(() => preview.value?.blocks ?? []);
-const rounds = computed<SettlementRound[]>(() => roundsState.data.value ?? []);
-const roundDetail = computed<RoundDetail | null>(() => detailState.data.value ?? null);
+const lastRounds = useLastGood<SettlementRound[]>(roundsState, () => tripId.value);
+const rounds = computed<SettlementRound[]>(() => lastRounds.value ?? []);
+const roundDetail = useLastGood<RoundDetail>(
+  detailState,
+  () => `${tripId.value}:${openRoundId.value ?? ''}`,
+);
 
 /** 被取消的請求(換頁 / 換 tripId)不是錯誤,不要顯示 */
 function messageOf(raw: unknown): string | null {
@@ -189,6 +212,13 @@ function messageOf(raw: unknown): string | null {
   return api.errorMessage(raw);
 }
 const previewError = computed(() => messageOf(previewState.error.value));
+/**
+ * 舊畫面上的寫入要擋,server 的保護不夠:
+ *   結算這一輪  expect 只核對筆數,金額改過也放行,寫下的會和畫面上的不同
+ *   標記已還款  上限是 min(欠款, 債權),已經記過的那一筆仍可能在上限內、再記一次
+ * 撤銷與取消還款是指名 id 的,重複按只會得到 409 / 404,不用擋。
+ */
+const closeStale = computed(() => balanceStale.value || (!!previewError.value && !!preview.value));
 /** 第一次載入才顯示骨架;refresh 時保留舊面板不要跳空 */
 const previewPending = computed(
   () => previewState.status.value === 'pending' && !preview.value,
@@ -223,7 +253,8 @@ const repaymentsState = useAsyncData<Repayment[]>(
     dedupe: 'defer',
   },
 );
-const repayments = computed<Repayment[]>(() => repaymentsState.data.value ?? []);
+const lastRepayments = useLastGood<Repayment[]>(repaymentsState, () => tripId.value);
+const repayments = computed<Repayment[]>(() => lastRepayments.value ?? []);
 const repaymentsError = computed(() => messageOf(repaymentsState.error.value));
 
 function toggleRound(id: string): void {
@@ -785,7 +816,8 @@ function sectionStatus(s: CurrencySection): string {
     <template v-else-if="balance">
       <!-- refresh 失敗時舊數字還在畫面上,要講清楚「這不是最新的」 -->
       <UiNotice v-if="loadError" variant="inline" tone="warn">
-        重新計算失敗({{ loadError }})。下面顯示的是上一次算出來的結果。
+        重新計算失敗({{ loadError }})。下面顯示的是上一次算出來的結果;
+        重新計算成功之前,不能標記已還款或結算。
       </UiNotice>
 
       <!-- ───────── 總覽 ───────── -->
@@ -875,7 +907,7 @@ function sectionStatus(s: CurrencySection): string {
             :amount-minor="t.amountMinor"
             :currency="s.code"
             :loading="posting && pending?.key === t.key"
-            :disabled="busy && pending?.key !== t.key"
+            :disabled="balanceStale || (busy && pending?.key !== t.key)"
             @settle="askSettle(s, t)"
           />
         </div>
@@ -889,7 +921,10 @@ function sectionStatus(s: CurrencySection): string {
           />
         </div>
 
-        <p v-if="s.transfers.length" class="px-1 text-xs leading-relaxed text-muted-foreground">
+        <p v-if="s.transfers.length && balanceStale" class="px-1 text-xs leading-relaxed text-warn">
+          這些是舊的數字,「標記已還款」先停用 —— 按右上角的「重新計算」,成功後才能按。
+        </p>
+        <p v-else-if="s.transfers.length" class="px-1 text-xs leading-relaxed text-muted-foreground">
           某個人先把錢還了 → 按那一筆的「標記已還款」。
           今晚要一次把整輪結掉 → 用下面的「本次要結算」。
         </p>
@@ -971,6 +1006,9 @@ function sectionStatus(s: CurrencySection): string {
         </div>
 
         <!-- ── 本次要結算(明細 → 結果 → 結算)── -->
+        <UiNotice v-if="previewError && s.preview" variant="inline" tone="warn" class="px-1">
+          重新載入「本次要結算」失敗({{ previewError }})。下面是上一次的明細,重新計算成功之前不能結算。
+        </UiNotice>
         <SettleRoundPanel
           v-if="s.preview"
           :block="s.preview"
@@ -978,7 +1016,7 @@ function sectionStatus(s: CurrencySection): string {
           :pot-id="potId"
           :pot-name="potName"
           :closing="closing && closeTarget?.currency === s.code"
-          :disabled="busy && closeTarget?.currency !== s.code"
+          :disabled="closeStale || (busy && closeTarget?.currency !== s.code)"
           @close="askClose(s.preview)"
         />
         <UiLoadingBlock
@@ -987,8 +1025,8 @@ function sectionStatus(s: CurrencySection): string {
           label="正在整理這次要結算的明細"
         />
         <UiNotice v-else-if="previewError" variant="inline" tone="warn" class="px-1">
-          載不到「本次要結算」的明細({{ previewError }})。上面的淨額與轉帳建議還是正確的,
-          只是現在沒辦法結算這一輪。
+          載不到「本次要結算」的明細({{ previewError }})。<template v-if="!balanceStale">上面的淨額與轉帳建議還是正確的,
+          只是</template>現在沒辦法結算這一輪。
         </UiNotice>
       </section>
 
@@ -1007,13 +1045,16 @@ function sectionStatus(s: CurrencySection): string {
           :title="`【${CURRENCY_LABEL[b.currency] ?? b.currency}】`"
           :description="b.currency"
         />
+        <UiNotice v-if="previewError" variant="inline" tone="warn" class="px-1">
+          重新載入「本次要結算」失敗({{ previewError }})。下面是上一次的明細,重新計算成功之前不能結算。
+        </UiNotice>
         <SettleRoundPanel
           :block="b"
           :names="memberMap"
           :pot-id="potId"
           :pot-name="potName"
           :closing="closing && closeTarget?.currency === b.currency"
-          :disabled="busy && closeTarget?.currency !== b.currency"
+          :disabled="closeStale || (busy && closeTarget?.currency !== b.currency)"
           @close="askClose(b)"
         />
       </section>
@@ -1193,21 +1234,29 @@ function sectionStatus(s: CurrencySection): string {
           幾個月後有人問「這筆錢是什麼」也答得出來。
         </p>
         <div class="space-y-2.5">
-          <SettleRoundHistoryCard
-            v-for="r in rounds"
-            :key="r.id"
-            :round="r"
-            :names="memberMap"
-            :pot-id="potId"
-            :expanded="openRoundId === r.id"
-            :detail="openRoundId === r.id ? roundDetail : null"
-            :loading="openRoundId === r.id && detailPending"
-            :error="openRoundId === r.id ? detailError : null"
-            :reverting="reverting && revertTarget?.id === r.id"
-            :disabled="busy"
-            @toggle="toggleRound(r.id)"
-            @revert="askRevert(r)"
-          />
+          <div v-for="r in rounds" :key="r.id">
+            <SettleRoundHistoryCard
+              :round="r"
+              :names="memberMap"
+              :pot-id="potId"
+              :expanded="openRoundId === r.id"
+              :detail="openRoundId === r.id ? roundDetail : null"
+              :loading="openRoundId === r.id && detailPending"
+              :error="openRoundId === r.id && !roundDetail ? detailError : null"
+              :reverting="reverting && revertTarget?.id === r.id"
+              :disabled="busy"
+              @toggle="toggleRound(r.id)"
+              @revert="askRevert(r)"
+            />
+            <UiNotice
+              v-if="openRoundId === r.id && roundDetail && detailError"
+              variant="inline"
+              tone="warn"
+              class="mt-1.5 px-1"
+            >
+              重新載入這次明細失敗({{ detailError }})。上面是上一次拿到的內容。
+            </UiNotice>
+          </div>
         </div>
         <UiNotice v-if="roundsError" variant="inline" tone="warn" class="px-1">
           重新載入歷史失敗({{ roundsError }})。上面是上一次拿到的清單。

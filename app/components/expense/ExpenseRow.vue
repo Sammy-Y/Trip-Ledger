@@ -139,7 +139,13 @@ const settledLabel = computed(() => (
           {{ expense.description || '未填說明' }}
         </span>
         <ScBadge v-if="needsDescription" variant="outline" class="text-muted-foreground">待補說明</ScBadge>
-        <ScBadge v-if="expense.category" variant="neutral">{{ expense.category }}</ScBadge>
+        <!-- 分類是自由輸入的:放不下要截斷,不能疊到右邊的金額上 -->
+        <ScBadge
+          v-if="expense.category" variant="neutral"
+          class="max-w-full min-w-0 shrink" :title="expense.category"
+        >
+          <span class="min-w-0 truncate">{{ expense.category }}</span>
+        </ScBadge>
       </span>
 
       <!-- 手機:付款人 · 分攤 · 付款方式 擠在第二行 -->

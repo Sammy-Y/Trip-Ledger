@@ -242,11 +242,18 @@ const problems = computed(() => {
     }
     if (payerSummary.value.diffMinor !== 0) out.push('付款金額合計與支出金額不符');
   }
+  if (fxInvalid.value) out.push('自訂匯率必須大於 0');
   if (markupInvalid.value) out.push(`${paymentMethod.value === 'card' ? '手續費' : '價差'}要在 0 到 100% 之間`);
   // 個人花費的分攤是自動推出來的,不會、也不該有「請選擇分攤的人」這種問題
   if (kind.value === 'shared') {
-    if (!Object.keys(splitPreview.value).length) out.push('請選擇分攤的人');
-    else if (splitDiffMinor.value !== 0) out.push('分攤金額合計與支出金額不符');
+    // 金額還沒填時 preview 一定是空的,不能拿它判斷有沒有選人。
+    // 均分看勾選名單;指定金額要有總額才知道誰算有分到。
+    const equal = split.value.mode === 'equal';
+    if (equal && !split.value.members.length) out.push('請選擇分攤的人');
+    else if (amountMinor.value > 0) {
+      if (!Object.keys(splitPreview.value).length) out.push('請選擇分攤的人');
+      else if (splitDiffMinor.value !== 0) out.push('分攤金額合計與支出金額不符');
+    }
   }
   return out;
 });
@@ -281,7 +288,8 @@ function buildPayload() {
     payment_method: paymentMethod.value,
     spent_at: spentAt.value,
     note: note.value.trim() || undefined,
-    fx_rate_override: fxOverride.value ?? undefined,
+    // 切回本位幣後欄位裡可能還留著舊值,不能送出去
+    fx_rate_override: hasOverride.value ? fxOverride.value! : undefined,
     // 本位幣不需要換匯,送 undefined 讓 server 自己歸零
     // 自訂匯率是帳單上的實際匯率,手續費已經在裡面了
     fx_markup_pct: isForeign.value ? (hasOverride.value ? 0 : markupPct.value) : undefined,
@@ -347,7 +355,9 @@ defineExpose({ startNextEntry });
 
 const isForeign = computed(() => currency.value !== props.baseCurrency);
 const amountStep = computed(() => (EXPONENT[currency.value] === 0 ? '1' : '0.01'));
-const hasOverride = computed(() => isForeign.value && fxOverride.value != null);
+/** 0 與負數不是匯率:不拿去試算,也擋下送出 */
+const hasOverride = computed(() => isForeign.value && fxOverride.value != null && fxOverride.value > 0);
+const fxInvalid = computed(() => isForeign.value && fxOverride.value != null && fxOverride.value <= 0);
 const currencyOptions = CURRENCIES.map((c) => ({ value: c, label: `${CURRENCY_LABEL[c] ?? c} (${c})` }));
 const amountId = useId();
 
@@ -678,7 +688,7 @@ watch(() => props.initial, (src) => {
         v-model="description" label="說明(選填)"
         placeholder="例如:3/8 吃飯" />
 
-      <div>
+      <UiFieldGroup label="分類">
         <div v-if="categories?.length" class="mb-2 flex flex-wrap gap-2" role="group" aria-label="常用分類">
           <UiAppButton
             v-for="c in categories"
@@ -692,8 +702,8 @@ watch(() => props.initial, (src) => {
             {{ c }}
           </UiAppButton>
         </div>
-        <UiAppField v-model="category" label="分類" placeholder="餐飲 / 交通 / 購物(選填)" />
-      </div>
+        <UiAppField v-model="category" aria-label="分類" placeholder="餐飲 / 交通 / 購物(選填)" />
+      </UiFieldGroup>
     </div>
 
     <!-- 日期・付款方式收成一列:摘要一直看得到日期,記錯天才會發現 -->
@@ -807,7 +817,8 @@ watch(() => props.initial, (src) => {
       <UiDisclosure v-model:open="showAdvanced" title="進階:自訂匯率" trigger-class="min-h-12 px-4" content-class="space-y-2 px-4 pb-4">
         <UiAppField
           v-model="fxOverride" type="number" step="0.000001"
-          :label="`1 ${currency} = ? ${baseCurrency}`" placeholder="留空則用當日匯率" />
+          :label="`1 ${currency} = ? ${baseCurrency}`" placeholder="留空則用當日匯率"
+          :error="fxInvalid ? '自訂匯率必須大於 0' : null" />
         <p class="text-xs text-muted-foreground">
           收到信用卡帳單後,可以用帳單上的實際匯率回填,這筆的換算金額就會精準。
         </p>

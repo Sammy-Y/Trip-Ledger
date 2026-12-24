@@ -72,7 +72,7 @@ let shareTimer: ReturnType<typeof setTimeout> | undefined;
 
 const SHARE_UI: Record<ShareState, { icon: string; label: string; short: string; tone: string }> = {
   idle: { icon: 'lucide:link', label: '分享連結', short: '分享', tone: '' },
-  copied: { icon: 'lucide:check', label: '已複製連結', short: '已複製', tone: 'text-credit' },
+  copied: { icon: 'lucide:check', label: '已複製連結', short: '已複製', tone: 'text-foreground' },
   error: { icon: 'lucide:triangle-alert', label: '複製失敗,請手動複製網址', short: '失敗', tone: 'text-warn' },
 };
 const shareUi = computed(() => SHARE_UI[shareState.value]);

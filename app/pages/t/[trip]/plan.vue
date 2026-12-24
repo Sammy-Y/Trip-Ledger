@@ -334,6 +334,7 @@ function applyQuickDate(value: string): void {
 
 function openSheet(): void {
   formError.value = '';
+  loadErrorOverride.value = '';
   form.zoneId = displayZone.value.id;
   sheetOpen.value = true;
 }
@@ -446,6 +447,7 @@ function splitToZone(utc: string | null, offsetMin: number): { date: string; tim
 
 function openBookSheet(r: Reservation): void {
   bookError.value = '';
+  loadErrorOverride.value = '';
   bookForm.id = r.id;
   bookForm.storeName = r.name;
   bookForm.zoneId = displayZone.value.id;
@@ -493,6 +495,7 @@ const loadErrorOverride = ref('');
 async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promise<void> {
   if (busyId.value) return;
   busyId.value = r.id;
+  loadErrorOverride.value = '';
   try {
     await api.patch(
       `/api/trips/${encodeURIComponent(tripId.value)}/reservations/${encodeURIComponent(r.id)}`,

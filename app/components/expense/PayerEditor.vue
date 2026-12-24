@@ -216,6 +216,7 @@ const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; te
         :label="m.name"
         @update:model-value="toggle(m.id)"
       >
+        <span class="line-clamp-2 break-words whitespace-normal">{{ m.name }}</span>
         <template v-if="isSelected(m.id)" #trailing>
           <UiAmountInput
             class="max-[359px]:w-24"
