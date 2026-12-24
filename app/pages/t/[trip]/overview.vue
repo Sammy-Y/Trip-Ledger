@@ -24,6 +24,8 @@ import { splitEqually } from '~~/shared/split';
 const tripId = useTripId();
 const api = useApi();
 const { trip, members, pot, people, memberName } = useTrip(tripId);
+// 用 trip.id 而不是網址那一段:同一趟可能從 id 或 share_token 進來
+const { defaults: entryDefaults } = useEntryDefaults(() => trip.value?.id);
 
 const baseCurrency = computed(() => trip.value?.base_currency ?? 'TWD');
 const pageTitle = computed(() => (trip.value?.name ? `${trip.value.name} — 總覽` : '總覽'));
@@ -207,9 +209,18 @@ function toMinorPot(v: number | null | undefined): number {
   return toMinor(v, potCurrency.value);
 }
 
+/** 面板裡的方向切換。沒有任何金流時沒有東西可退,和外面那顆「退還」同一個條件。 */
+const directionOptions = computed(() => [
+  { value: 'in' as const, label: '投入' },
+  { value: 'out' as const, label: '退還', disabled: !potInfo.value?.by_currency.length },
+]);
+watch(potDirection, () => { potError.value = ''; });
+
 function openPotSheet(direction: 'in' | 'out') {
   potDirection.value = direction;
-  potCurrency.value = 'JPY';
+  // 帶上次記帳用的幣別;這個 sheet 沒有的幣別就維持 JPY
+  const last = entryDefaults.value.currency;
+  potCurrency.value = last && CURRENCIES.includes(last) ? last : 'JPY';
   potAmount.value = null;
   // 預設全選 —— 投入公費幾乎都是全體一起,少數不參與的再取消勾選比較快
   potPicked.value = people.value.map(m => m.id);
@@ -521,6 +532,9 @@ const moveSaving = ref(false);
  */
 const moveError = ref('');
 
+// 數字一改,上一次的錯誤就不再是在講它了
+watch(editAmount, () => { moveError.value = ''; });
+
 const editing = computed<PotMove | null>(
   () => moves.value?.find(m => m.id === editingId.value) ?? null);
 
@@ -570,7 +584,7 @@ async function saveEdit() {
   }
 }
 
-/** 刪除確認走 UiAppSheet,不用 window.confirm —— 那裡塞不進「剩餘會變成多少」。 */
+/** 刪除確認走 UiConfirmSheet,不用 window.confirm —— 那裡塞不進「剩餘會變成多少」。 */
 const deleteTarget = ref<PotMove | null>(null);
 const deletingMove = ref(false);
 const deleteError = ref('');
@@ -602,163 +616,149 @@ async function confirmDeleteMove() {
 </script>
 
 <template>
-  <div class="space-y-5 py-1 md:py-2">
-    <div class="flex items-center gap-3">
-      <h1 class="flex-1 text-xl font-bold">
-        總覽
-      </h1>
-      <UiAppButton
-        variant="ghost" class="shrink-0 px-3 text-xs"
-        :loading="balanceState.status.value === 'pending' && !!balance"
-        @click="refreshAll"
-      >
-        <Icon name="lucide:refresh-cw" size="14" /> 重新整理
-      </UiAppButton>
-    </div>
+  <div class="space-y-4 py-1 md:py-2">
+    <UiSectionHeader as="h1" title="總覽">
+      <template #action>
+        <UiAppButton
+          variant="outline" size="sm" icon="lucide:refresh-cw"
+          :loading="balanceState.status.value === 'pending' && !!balance"
+          @click="refreshAll"
+        >
+          重新整理
+        </UiAppButton>
+      </template>
+    </UiSectionHeader>
 
     <UiLoadingBlock v-if="loading" :rows="6" />
 
-    <div v-else-if="errorMessage" class="card p-4">
-      <p class="text-sm" style="color: var(--debit)">
-        {{ errorMessage }}
-      </p>
-      <UiAppButton variant="ghost" class="mt-3" @click="refreshAll">
-        再試一次
-      </UiAppButton>
-    </div>
+    <UiNotice v-else-if="errorMessage" tone="debit">
+      {{ errorMessage }}
+      <template #action>
+        <UiAppButton variant="outline" size="sm" @click="refreshAll">
+          再試一次
+        </UiAppButton>
+      </template>
+    </UiNotice>
 
     <template v-else>
       <!--
         ── 目前(首屏摘要)──
         每個幣別一列:花了多少、公費還剩多少。下面每一張卡都是它的細節版。
       -->
-      <section v-if="glance.length" class="card p-4">
-        <h2 class="font-semibold">
-          目前
-        </h2>
+      <section v-if="glance.length" class="rounded-2xl border bg-card p-4">
+        <UiSectionHeader title="目前" />
 
-        <ul class="mt-2.5 flex flex-col gap-2">
-          <li v-for="row in glance" :key="row.currency" class="glance-row">
-            <span class="glance-cur">{{ CURRENCY_LABEL[row.currency] ?? row.currency }}</span>
+        <ul class="mt-1 divide-y">
+          <li v-for="row in glance" :key="row.currency" class="py-2.5">
+            <span class="text-xs font-semibold">{{ CURRENCY_LABEL[row.currency] ?? row.currency }}</span>
 
-            <span class="glance-cell">
-              <span class="glance-label">花了</span>
-              <span class="tnum text-base font-bold">{{ formatMoney(row.spentMinor, row.currency) }}</span>
-            </span>
+            <!-- 放得下時兩欄等寬;金額或公費名稱太長就讓第二格換行,不能疊在一起。 -->
+            <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+              <UiStatRow layout="stack" label="花了" class="min-w-fit! flex-1 basis-[calc(50%-0.375rem)]">
+                <span class="text-lg font-semibold tracking-tight sm:text-xl">{{ formatMoney(row.spentMinor, row.currency) }}</span>
+              </UiStatRow>
 
-            <!--
-              沒有公費金流的幣別留白 —— 印一個 0 會被讀成「公費花光了」,
-              而事實是這個幣別根本沒走過公費。
-            -->
-            <span class="glance-cell">
-              <span class="glance-label">{{ pot?.name ?? '公費' }}剩</span>
-              <span
-                v-if="row.potRemainingMinor != null"
-                class="tnum text-base font-bold"
-                :style="{ color: row.potRemainingMinor < 0 ? 'var(--debit)' : 'var(--credit)' }"
-              >{{ formatMoney(row.potRemainingMinor, row.currency) }}</span>
-              <span v-else class="text-base" style="color: var(--text-muted)">—</span>
-            </span>
+              <!--
+                沒有公費金流的幣別留白 —— 印一個 0 會被讀成「公費花光了」,
+                而事實是這個幣別根本沒走過公費。
+              -->
+              <UiStatRow layout="stack" :label="`${pot?.name ?? '公費'}剩`" class="min-w-fit! flex-1 basis-[calc(50%-0.375rem)]">
+                <span
+                  v-if="row.potRemainingMinor != null"
+                  class="text-lg font-semibold tracking-tight sm:text-xl"
+                  :class="row.potRemainingMinor < 0 ? 'text-debit' : 'text-credit'"
+                >{{ formatMoney(row.potRemainingMinor, row.currency) }}</span>
+                <span v-else class="text-xl text-muted-foreground">—</span>
+              </UiStatRow>
+            </div>
           </li>
         </ul>
 
-        <div
-          v-if="hasExpenses"
-          class="mt-2.5 flex items-baseline justify-between gap-3 rounded-xl px-3 py-2"
-          style="background: var(--bg-sunken)"
-        >
-          <span class="text-xs" style="color: var(--text-muted)">
-            花費換算{{ CURRENCY_LABEL[baseCurrency] ?? baseCurrency }}(估算)
-          </span>
-          <span class="tnum text-sm font-bold">{{ formatMoney(tripTotalBase, baseCurrency) }}</span>
+        <div v-if="hasExpenses" class="rounded-xl bg-muted px-3 py-1.5">
+          <UiStatRow>
+            <!-- 用 slot 讓它換行:「估算」兩個字不能被截掉 -->
+            <template #label>
+              <span class="min-w-0 break-words">花費換算{{ CURRENCY_LABEL[baseCurrency] ?? baseCurrency }}(估算)</span>
+            </template>
+            <UiMoney :minor="tripTotalBase" :currency="baseCurrency" />
+          </UiStatRow>
         </div>
       </section>
 
       <!-- ── 公費 ── -->
-      <section v-if="pot" class="card p-4">
+      <section v-if="pot" class="rounded-2xl border bg-card p-4">
         <div class="flex items-start gap-3">
-          <span
-            class="grid h-9 w-9 shrink-0 place-items-center rounded-full"
-            style="background: color-mix(in oklab, var(--warn) 18%, transparent); color: var(--warn)"
-          >
-            <Icon name="lucide:piggy-bank" size="18" />
-          </span>
+          <UiIconTile icon="lucide:piggy-bank" size="sm" />
           <div class="min-w-0 flex-1">
-            <h2 class="font-semibold">
-              {{ pot.name }}
-            </h2>
-            <p class="mt-0.5 text-xs leading-relaxed" style="color: var(--text-muted)">
-              剩餘 = 投入 − 公費付掉的 − 已退還。逐幣別分開算。
-            </p>
+            <UiSectionHeader :title="pot.name" description="剩餘 = 投入 − 公費付掉的 − 已退還。逐幣別分開算。" />
           </div>
         </div>
 
         <!-- 還沒有任何金流 -->
-        <div v-if="!potInfo?.by_currency.length" class="mt-3 rounded-xl px-3 py-3" style="background: var(--bg-sunken)">
-          <p class="text-sm" style="color: var(--text-muted)">
-            還沒有人投入公費。先記下每個人拿了多少錢出來,之後記帳時勾「這筆從{{ pot.name }}付」就會自動均分。
-          </p>
-        </div>
+        <p
+          v-if="!potInfo?.by_currency.length"
+          class="mt-3 rounded-xl bg-muted p-3 text-sm leading-relaxed text-muted-foreground"
+        >
+          還沒有人投入公費。先記下每個人拿了多少錢出來,之後記帳時勾「這筆從{{ pot.name }}付」就會自動均分。
+        </p>
 
         <div v-for="row in potInfo?.by_currency ?? []" :key="row.currency" class="mt-3">
-          <div class="rounded-xl px-3 py-3" style="background: var(--bg-sunken)">
+          <div class="rounded-xl bg-muted p-3">
             <div class="flex items-baseline justify-between gap-3">
               <span class="text-xs font-semibold">
                 {{ CURRENCY_LABEL[row.currency] ?? row.currency }}剩餘
               </span>
-              <span class="text-lg font-bold tnum"
-                    :style="{ color: row.remainingMinor < 0 ? 'var(--debit)' : 'var(--credit)' }">
+              <span
+                class="tnum text-2xl font-semibold tracking-tight"
+                :class="row.remainingMinor < 0 ? 'text-debit' : 'text-credit'"
+              >
                 {{ formatMoney(row.remainingMinor, row.currency) }}
               </span>
             </div>
 
             <!-- 負數代表公費被超支:付出去的比收進來的多,有人先墊了 -->
-            <p v-if="row.remainingMinor < 0" class="mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed"
-               style="color: var(--warn)">
-              <Icon name="lucide:circle-alert" size="14" class="mt-px shrink-0" />
-              <span>公費超支 —— 付出去的比投入的多,差額實際上是由付款的人先墊著。</span>
-            </p>
+            <UiNotice v-if="row.remainingMinor < 0" variant="inline" tone="warn" class="mt-1.5">
+              公費超支 —— 付出去的比投入的多,差額實際上是由付款的人先墊著。
+            </UiNotice>
 
-            <dl class="mt-2.5 grid grid-cols-3 gap-2 text-center">
-              <div>
-                <dt class="text-[0.6875rem]" style="color: var(--text-muted)">投入</dt>
-                <dd class="tnum text-sm">{{ formatMoney(row.contributedMinor, row.currency) }}</dd>
+            <dl class="mt-2 border-t pt-2">
+              <div class="flex items-center justify-between gap-3 py-0.5 text-sm">
+                <dt class="text-muted-foreground">投入</dt>
+                <dd class="tnum">{{ formatMoney(row.contributedMinor, row.currency) }}</dd>
               </div>
-              <div>
-                <dt class="text-[0.6875rem]" style="color: var(--text-muted)">已支出</dt>
-                <dd class="tnum text-sm">{{ formatMoney(row.spentMinor, row.currency) }}</dd>
+              <div class="flex items-center justify-between gap-3 py-0.5 text-sm">
+                <dt class="text-muted-foreground">已支出</dt>
+                <dd class="tnum">{{ formatMoney(row.spentMinor, row.currency) }}</dd>
               </div>
-              <div>
-                <dt class="text-[0.6875rem]" style="color: var(--text-muted)">已退還</dt>
-                <dd class="tnum text-sm">{{ formatMoney(row.refundedMinor, row.currency) }}</dd>
+              <div class="flex items-center justify-between gap-3 py-0.5 text-sm">
+                <dt class="text-muted-foreground">已退還</dt>
+                <dd class="tnum">{{ formatMoney(row.refundedMinor, row.currency) }}</dd>
               </div>
             </dl>
           </div>
 
           <!-- 誰拿多少錢出來 —— 這是使用者明確要看到的東西 -->
-          <div v-if="row.contributions.length" class="mt-2">
-            <h3 class="px-1 text-[0.6875rem] font-semibold" style="color: var(--text-muted)">
-              誰投入的
-            </h3>
-            <ul class="mt-1 divide-y" style="border-color: var(--border)">
-              <li v-for="c in row.contributions" :key="c.memberId"
-                  class="flex items-center justify-between gap-3 py-2">
-                <span class="min-w-0 flex-1 truncate text-sm">{{ memberName(c.memberId) }}</span>
-                <UiMoney :minor="c.amountMinor" :currency="row.currency" size="sm" />
-              </li>
+          <div v-if="row.contributions.length" class="mt-3 px-1">
+            <UiSectionHeader as="h3" size="xs" title="誰投入的" />
+            <ul class="mt-1 divide-y">
+              <UiStatRow v-for="c in row.contributions" :key="c.memberId" as="li" class="py-2">
+                <template #label>
+                  <span class="truncate text-foreground">{{ memberName(c.memberId) }}</span>
+                </template>
+                <UiMoney :minor="c.amountMinor" :currency="row.currency" />
+              </UiStatRow>
             </ul>
           </div>
 
-          <div v-if="row.refunds.length" class="mt-2">
-            <h3 class="px-1 text-[0.6875rem] font-semibold" style="color: var(--text-muted)">
-              已退還給
-            </h3>
-            <ul class="mt-1 divide-y" style="border-color: var(--border)">
-              <li v-for="r in row.refunds" :key="r.memberId"
-                  class="flex items-center justify-between gap-3 py-2">
-                <span class="min-w-0 flex-1 truncate text-sm">{{ memberName(r.memberId) }}</span>
-                <UiMoney :minor="r.amountMinor" :currency="row.currency" size="sm" />
-              </li>
+          <div v-if="row.refunds.length" class="mt-3 px-1">
+            <UiSectionHeader as="h3" size="xs" title="已退還給" />
+            <ul class="mt-1 divide-y">
+              <UiStatRow v-for="r in row.refunds" :key="r.memberId" as="li" class="py-2">
+                <template #label>
+                  <span class="truncate text-foreground">{{ memberName(r.memberId) }}</span>
+                </template>
+                <UiMoney :minor="r.amountMinor" :currency="row.currency" />
+              </UiStatRow>
             </ul>
           </div>
         </div>
@@ -768,149 +768,130 @@ async function confirmDeleteMove() {
           上面那兩份是**每人合計**,合計沒辦法指認「是哪一天那一筆」,
           所以改錯 / 刪掉一律從這裡進去。摘要留著,這只是多一層可展開的細節。
         -->
-        <div v-if="potInfo?.by_currency.length" class="mt-3">
-          <button
-            type="button" class="moves-toggle"
-            :aria-expanded="movesOpen"
-            @click="toggleMoves"
-          >
-            <Icon name="lucide:receipt-text" size="15" class="shrink-0" style="color: var(--text-muted)" />
-            <span class="min-w-0 flex-1 text-left text-sm font-medium">金流紀錄</span>
-            <Icon
-              :name="movesOpen ? 'lucide:chevron-up' : 'lucide:chevron-down'"
-              size="16" class="shrink-0" style="color: var(--text-muted)"
-            />
-          </button>
+        <UiDisclosure
+          v-if="potInfo?.by_currency.length"
+          :open="movesOpen"
+          class="mt-3"
+          trigger-class="min-h-11 rounded-xl bg-muted px-3"
+          @update:open="toggleMoves"
+        >
+          <template #trigger>
+            <Icon name="lucide:receipt-text" size="15" class="shrink-0 text-muted-foreground" />
+            <span class="min-w-0 truncate text-sm font-medium">金流紀錄</span>
+          </template>
 
-          <div v-if="movesOpen" class="card mt-2 overflow-hidden">
-            <div class="row-head px-3 py-2 text-[0.6875rem] leading-relaxed" style="color: var(--text-muted)">
+          <div class="mt-2 overflow-hidden rounded-xl border">
+            <p class="border-b px-3 py-2 text-xs leading-relaxed text-muted-foreground">
               逐筆列出,新的在最上面。改金額或刪除都只動被指定的那一筆。
-            </div>
+            </p>
 
             <UiLoadingBlock v-if="movesLoading && moves == null" :rows="3" variant="plain" class="p-3" />
 
             <div v-else-if="movesError" class="p-3">
-              <p class="text-sm leading-relaxed" style="color: var(--debit)">
+              <UiNotice tone="debit">
                 {{ movesError }}
-              </p>
-              <UiAppButton variant="ghost" class="mt-2" :loading="movesLoading" @click="loadMoves">
-                再試一次
-              </UiAppButton>
+                <template #action>
+                  <UiAppButton variant="outline" size="sm" :loading="movesLoading" @click="loadMoves">
+                    再試一次
+                  </UiAppButton>
+                </template>
+              </UiNotice>
             </div>
 
-            <p v-else-if="!moves?.length" class="p-3 text-sm leading-relaxed" style="color: var(--text-muted)">
+            <p v-else-if="!moves?.length" class="p-3 text-sm leading-relaxed text-muted-foreground">
               還沒有任何公費金流。
             </p>
 
-            <div v-else class="divided">
-              <div v-for="m in moves" :key="m.id" class="px-3 py-2.5">
+            <ul v-else class="divide-y">
+              <li v-for="m in moves" :key="m.id" class="px-3 pt-2.5 pb-1">
                 <div class="flex items-center gap-2">
-                  <span
-                    class="move-dir"
-                    :style="m.direction === 'in'
-                      ? { background: 'color-mix(in oklab, var(--credit) 15%, transparent)', color: 'var(--credit)' }
-                      : { background: 'color-mix(in oklab, var(--warn) 18%, transparent)', color: 'var(--warn)' }"
-                  >
-                    {{ m.direction === 'in' ? '投入' : '退還' }}
-                  </span>
-                  <span class="min-w-0 flex-1 truncate text-sm">{{ memberName(m.member_id) }}</span>
+                  <ScBadge variant="neutral">{{ m.direction === 'in' ? '投入' : '退還' }}</ScBadge>
+                  <span class="min-w-0 flex-1 truncate text-sm font-medium">{{ memberName(m.member_id) }}</span>
 
-                  <div v-if="editingId === m.id" class="pick-amount">
-                    <input
-                      class="cell-input tnum" type="number" :step="stepFor(m.currency)"
-                      min="0" inputmode="decimal" placeholder="0"
-                      :value="editAmount ?? ''"
-                      :aria-label="`${memberName(m.member_id)} 這筆的金額`"
-                      @input="editAmount = ($event.target as HTMLInputElement).value === ''
-                        ? null : Number(($event.target as HTMLInputElement).value)"
-                    >
-                  </div>
-                  <UiMoney v-else :minor="m.amount_minor" :currency="m.currency" size="sm" />
+                  <UiAmountInput
+                    v-if="editingId === m.id"
+                    v-model="editAmount"
+                    :step="stepFor(m.currency)" min="0" placeholder="0"
+                    :aria-label="`${memberName(m.member_id)} 這筆的金額`"
+                  />
+                  <UiMoney v-else :minor="m.amount_minor" :currency="m.currency" />
                 </div>
 
-                <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.6875rem]"
-                     style="color: var(--text-muted)">
+                <div class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                   <span class="tnum shrink-0">{{ moveTimeText(m.settled_at) }}</span>
                   <span class="shrink-0">{{ CURRENCY_LABEL[m.currency] ?? m.currency }}</span>
                   <span v-if="m.note" class="min-w-0 truncate">{{ m.note }}</span>
-                  <span class="flex-1" />
                   <!-- 兩顆動作綁成一組:窄版換行時要一起換,不能「刪除」自己掉到下一行 -->
-                  <span class="flex shrink-0 items-center gap-1">
+                  <span class="-mr-2 ml-auto flex shrink-0 items-center">
                     <template v-if="editingId === m.id">
-                      <button type="button" class="link-btn" :disabled="moveSaving" @click="cancelEdit">
+                      <UiAppButton variant="plain" size="sm" :disabled="moveSaving" @click="cancelEdit">
                         取消
-                      </button>
-                      <button type="button" class="link-btn" :disabled="moveSaving" @click="saveEdit">
-                        <Icon v-if="moveSaving" name="lucide:loader-circle" size="13" class="animate-spin" />
-                        <Icon v-else name="lucide:check" size="13" />
+                      </UiAppButton>
+                      <UiAppButton variant="plain" size="sm" icon="lucide:check" :loading="moveSaving" @click="saveEdit">
                         儲存
-                      </button>
+                      </UiAppButton>
                     </template>
                     <template v-else>
-                      <button type="button" class="link-btn" @click="startEdit(m)">
-                        <Icon name="lucide:pencil" size="13" /> 改金額
-                      </button>
-                      <button type="button" class="link-btn link-danger" @click="askDeleteMove(m)">
-                        <Icon name="lucide:trash-2" size="13" /> 刪除
-                      </button>
+                      <UiAppButton variant="plain" size="sm" icon="lucide:pencil" @click="startEdit(m)">
+                        改金額
+                      </UiAppButton>
+                      <UiAppButton variant="plain-destructive" size="sm" icon="lucide:trash-2" @click="askDeleteMove(m)">
+                        刪除
+                      </UiAppButton>
                     </template>
                   </span>
                 </div>
 
                 <!-- 改完剩餘會變成多少 —— 送出前的人眼檢查,和刪除確認講的是同一件事 -->
-                <p v-if="editingId === m.id" class="mt-1.5 text-[0.6875rem] leading-relaxed"
-                   style="color: var(--text-muted)">
+                <p v-if="editingId === m.id" class="mb-1.5 text-xs leading-relaxed text-muted-foreground">
                   <template v-if="editMinor > 0">
                     改成 {{ formatMoney(editMinor, m.currency) }} 之後,{{ CURRENCY_LABEL[m.currency] ?? m.currency }}剩餘會從
                     <span class="tnum">{{ formatMoney(remainingOf(m.currency), m.currency) }}</span>
                     變成
                     <span
                       class="tnum font-semibold"
-                      :style="{ color: remainingAfter(m, editMinor) < 0 ? 'var(--warn)' : 'var(--text)' }"
+                      :class="remainingAfter(m, editMinor) < 0 ? 'text-warn' : 'text-foreground'"
                     >{{ formatMoney(remainingAfter(m, editMinor), m.currency) }}</span>。
                   </template>
-                  <template v-else>
+                  <!-- 按過儲存之後下面的錯誤會講同一句,這裡不再重複 -->
+                  <template v-else-if="!moveError">
                     金額要大於 0。想把這筆整個拿掉請用「刪除」。
                   </template>
                 </p>
-                <p v-if="editingId === m.id && moveError" class="mt-1.5 text-xs leading-relaxed"
-                   role="alert" style="color: var(--debit)">
+                <UiNotice v-if="editingId === m.id && moveError" variant="inline" tone="debit" class="mb-1.5">
                   {{ moveError }}
-                </p>
-              </div>
-            </div>
+                </UiNotice>
+              </li>
+            </ul>
           </div>
-        </div>
+        </UiDisclosure>
 
         <div class="mt-3 flex gap-2">
-          <UiAppButton variant="primary" block :disabled="!people.length" @click="openPotSheet('in')">
-            <Icon name="lucide:plus" /> 投入公費
+          <UiAppButton block icon="lucide:plus" :disabled="!people.length" @click="openPotSheet('in')">
+            投入公費
           </UiAppButton>
           <UiAppButton
-            variant="ghost" block
+            variant="outline" block icon="lucide:corner-down-left"
             :disabled="!people.length || !potInfo?.by_currency.length"
             @click="openPotSheet('out')"
           >
-            <Icon name="lucide:corner-down-left" /> 退還
+            退還
           </UiAppButton>
         </div>
-        <p v-if="!people.length" class="mt-2 text-xs" style="color: var(--warn)">
+        <UiNotice v-if="!people.length" variant="inline" tone="warn" class="mt-2">
           這趟只有公費、沒有其他成員,先去「成員」加人。
-        </p>
+        </UiNotice>
       </section>
 
       <!-- 沒設公費時給一個入口,不然使用者不知道有這功能 -->
-      <section v-else class="card p-4">
-        <h2 class="flex items-center gap-2 font-semibold">
-          <Icon name="lucide:piggy-bank" size="18" style="color: var(--text-muted)" />
-          還沒有設公費
-        </h2>
-        <p class="mt-1 text-sm leading-relaxed" style="color: var(--text-muted)">
+      <section v-else class="rounded-2xl border bg-card p-4">
+        <UiSectionHeader icon="lucide:piggy-bank" title="還沒有設公費" />
+        <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
           大家先各拿一筆錢出來放公費、吃飯門票直接從公費付的話,在「成員」頁建立公費,
           之後記帳勾一下就會自動均分,這裡也會算出還剩多少、誰出了多少。
         </p>
-        <UiAppButton variant="ghost" class="mt-3" :to="`/t/${tripId}/members`">
-          <Icon name="lucide:users" /> 去建立公費
+        <UiAppButton variant="outline" class="mt-3" icon="lucide:users" :to="`/t/${tripId}/members`">
+          去建立公費
         </UiAppButton>
       </section>
 
@@ -931,10 +912,8 @@ async function confirmDeleteMove() {
       />
 
       <!-- ── 這趟總花費 ── -->
-      <section class="card p-4">
-        <h2 class="font-semibold">
-          這趟總花費
-        </h2>
+      <section class="rounded-2xl border bg-card p-4">
+        <UiSectionHeader title="這趟總花費" />
 
         <UiEmptyState
           v-if="!hasExpenses"
@@ -949,70 +928,52 @@ async function confirmDeleteMove() {
         </UiEmptyState>
 
         <template v-else>
-          <div class="mt-2 overflow-x-auto">
-            <table class="w-full text-sm">
-              <thead>
-                <tr class="text-left text-[0.6875rem]" style="color: var(--text-muted)">
-                  <th class="py-1.5 pr-2 font-semibold">幣別</th>
-                  <th class="py-1.5 px-2 text-right font-semibold">共同</th>
-                  <th class="py-1.5 px-2 text-right font-semibold">個人</th>
-                  <th class="py-1.5 pl-2 text-right font-semibold">合計</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y" style="border-color: var(--border)">
-                <tr v-for="row in totals" :key="row.currency">
-                  <td class="py-2 pr-2">{{ CURRENCY_LABEL[row.currency] ?? row.currency }}</td>
-                  <td class="tnum py-2 px-2 text-right">{{ formatMoney(row.sharedMinor, row.currency) }}</td>
-                  <td class="tnum py-2 px-2 text-right">{{ formatMoney(row.personalMinor, row.currency) }}</td>
-                  <td class="tnum py-2 pl-2 text-right font-semibold">
-                    {{ formatMoney(row.sharedMinor + row.personalMinor, row.currency) }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <!-- 一個幣別一塊而不是四欄表格:320px 上七位數的四欄會要橫向捲,合計那欄剛好被藏起來 -->
+          <ul class="mt-1 divide-y">
+            <li v-for="row in totals" :key="row.currency" class="py-2">
+              <UiStatRow strong :label="`${CURRENCY_LABEL[row.currency] ?? row.currency}合計`">
+                <UiMoney :minor="row.sharedMinor + row.personalMinor" :currency="row.currency" />
+              </UiStatRow>
+              <UiStatRow label="共同">
+                <UiMoney :minor="row.sharedMinor" :currency="row.currency" size="sm" />
+              </UiStatRow>
+              <UiStatRow label="個人">
+                <UiMoney :minor="row.personalMinor" :currency="row.currency" size="sm" />
+              </UiStatRow>
+            </li>
+          </ul>
+          <div class="rounded-xl bg-muted px-3 py-1.5">
+            <UiStatRow strong :label="`換算${CURRENCY_LABEL[baseCurrency] ?? baseCurrency}(估算)`">
+              <UiMoney :minor="tripTotalBase" :currency="baseCurrency" />
+            </UiStatRow>
           </div>
-          <div class="mt-3 flex items-baseline justify-between gap-3 rounded-xl px-3 py-2.5"
-               style="background: var(--bg-sunken)">
-            <span class="text-xs" style="color: var(--text-muted)">
-              換算{{ CURRENCY_LABEL[baseCurrency] ?? baseCurrency }}(估算)
-            </span>
-            <span class="tnum text-base font-bold">{{ formatMoney(tripTotalBase, baseCurrency) }}</span>
-          </div>
-          <p v-if="unconvertedCount" class="mt-1.5 text-xs" style="color: var(--warn)">
+          <UiNotice v-if="unconvertedCount" variant="inline" tone="warn" class="mt-1.5">
             有 {{ unconvertedCount }} 筆沒有匯率可用,沒被算進換算金額裡。
-          </p>
+          </UiNotice>
         </template>
       </section>
 
       <!-- ── 每人合計 ── -->
-      <section v-if="memberStats.length" class="card p-4">
-        <h2 class="font-semibold">
-          每人合計
-        </h2>
-        <p class="mt-0.5 text-xs leading-relaxed" style="color: var(--text-muted)">
-          共同分攤 + 個人花費 = 這個人這趟總共花了多少(換算{{ CURRENCY_LABEL[baseCurrency] ?? baseCurrency }},估算值)。
-        </p>
+      <section v-if="memberStats.length" class="rounded-2xl border bg-card p-4">
+        <UiSectionHeader
+          title="每人合計"
+          :description="`共同分攤 + 個人花費 = 這個人這趟總共花了多少(換算${CURRENCY_LABEL[baseCurrency] ?? baseCurrency},估算值)。`"
+        />
 
-        <ul class="mt-2 divide-y" style="border-color: var(--border)">
+        <ul class="mt-2 divide-y">
           <li v-for="m in memberStats" :key="m.id" class="py-2.5">
             <div class="flex items-center gap-3">
-              <span
-                class="grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold"
-                style="background: color-mix(in oklab, var(--brand) 15%, transparent); color: var(--brand)"
-              >
-                {{ m.name.slice(0, 1) }}
-              </span>
+              <UiPersonAvatar :name="m.name" />
               <span class="min-w-0 flex-1 truncate font-medium">{{ m.name }}</span>
               <UiMoney :minor="m.totalBase" :currency="baseCurrency" />
             </div>
-            <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 pl-11 text-[0.6875rem]"
-                 style="color: var(--text-muted)">
+            <div class="mt-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 pl-11 text-xs text-muted-foreground">
               <span class="tnum">共同 {{ formatMoney(m.sharedOwedBase, baseCurrency) }}</span>
               <span class="tnum">個人 {{ formatMoney(m.personalBase, baseCurrency) }}</span>
               <span
                 v-for="n in netsByMember.get(m.id) ?? []" :key="n.currency"
                 class="tnum"
-                :style="{ color: n.netMinor < 0 ? 'var(--debit)' : 'var(--credit)' }"
+                :class="n.netMinor < 0 ? 'text-debit' : 'text-credit'"
               >
                 {{ n.netMinor < 0 ? '還要付' : '可收回' }}
                 {{ formatMoney(Math.abs(n.netMinor), n.currency) }}
@@ -1021,13 +982,12 @@ async function confirmDeleteMove() {
           </li>
         </ul>
 
-        <UiAppButton variant="ghost" class="mt-3" :to="`/t/${tripId}/settle`">
-          <Icon name="lucide:scale" /> 看誰要給誰多少
+        <UiAppButton variant="outline" block class="mt-3" icon="lucide:scale" :to="`/t/${tripId}/settle`">
+          看誰要給誰多少
         </UiAppButton>
       </section>
 
-      <p v-if="balance?.disclaimer" class="px-1 text-[0.6875rem] leading-relaxed"
-         style="color: var(--text-muted)">
+      <p v-if="balance?.disclaimer" class="px-1 text-xs leading-relaxed text-muted-foreground">
         {{ balance.disclaimer }}<br>
         {{ balance.rate_attribution }}
       </p>
@@ -1040,7 +1000,14 @@ async function confirmDeleteMove() {
       :dismissible="!potSaving"
     >
       <div class="space-y-4">
-        <p class="text-sm leading-relaxed" style="color: var(--text-muted)">
+        <UiSegmented
+          v-model="potDirection"
+          aria-label="投入或退還"
+          :options="directionOptions"
+          :disabled="potSaving"
+        />
+
+        <p class="text-sm leading-relaxed text-muted-foreground">
           <template v-if="potDirection === 'in'">
             大家說好各拿多少出來 —— 勾選參與的人,金額只要填一次。
           </template>
@@ -1054,13 +1021,13 @@ async function confirmDeleteMove() {
           打開「自訂金額」之後這個欄位會停用 —— 兩個金額欄位任何時候
           只有一個是活的,停用的那個不參與計算(見 amountOf 的說明)。
         -->
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-2 items-start gap-3">
           <UiAppField
             v-model="potCurrency" label="幣別" type="select"
             :options="CURRENCIES.map(c => ({ value: c, label: `${CURRENCY_LABEL[c] ?? c} (${c})` }))"
           />
           <UiAppField
-            v-model.number="potAmount"
+            v-model="potAmount"
             :label="potPerPerson ? '每人金額(停用中)' : '每人金額'"
             type="number" :step="potStep" inputmode="decimal" placeholder="0"
             :disabled="potPerPerson"
@@ -1069,52 +1036,39 @@ async function confirmDeleteMove() {
         </div>
 
         <!-- 勾選參與的人 -->
-        <div>
-          <div class="mb-1.5 flex items-center gap-2">
-            <span class="label mb-0 flex-1">
-              {{ potDirection === 'in' ? '誰拿錢出來' : '退還給誰' }}
-            </span>
-            <button type="button" class="link-btn" @click="pickAll">
+        <UiFieldGroup :label="potDirection === 'in' ? '誰拿錢出來' : '退還給誰'">
+          <template #action>
+            <UiAppButton variant="plain" size="sm" @click="pickAll">
               全選
-            </button>
-            <button type="button" class="link-btn" @click="pickNone">
+            </UiAppButton>
+            <UiAppButton variant="plain" size="sm" @click="pickNone">
               全不選
-            </button>
-          </div>
+            </UiAppButton>
+          </template>
 
-          <div class="space-y-1.5">
-            <div
+          <div class="divide-y rounded-xl border px-3">
+            <!--
+              每個人的金額欄一直在,只是共用模式下停用 —— 它那時顯示的是
+              上面那個共用金額(他會被記多少,不用心算)。
+              欄位不隨模式消失才看得出來:開關切的是「哪一邊可以打字」。
+            -->
+            <UiToggleRow
               v-for="m in people" :key="m.id"
-              class="pick-row" :class="{ 'is-on': isPicked(m.id) }"
+              :model-value="isPicked(m.id)"
+              :label="m.name"
+              @update:model-value="togglePicked(m.id)"
             >
-              <button
-                type="button" class="pick-toggle"
-                :aria-pressed="isPicked(m.id)"
-                @click="togglePicked(m.id)"
-              >
-                <span class="pick-box" :class="{ 'is-on': isPicked(m.id) }">
-                  <Icon v-if="isPicked(m.id)" name="lucide:check" size="14" />
-                </span>
-                <span class="truncate">{{ m.name }}</span>
-              </button>
-
-              <!--
-                每個人的金額欄一直在,只是共用模式下停用 —— 它那時顯示的是
-                上面那個共用金額(他會被記多少,不用心算)。
-                欄位不隨模式消失才看得出來:開關切的是「哪一邊可以打字」。
-              -->
-              <div v-if="isPicked(m.id)" class="pick-amount" :class="{ 'is-off': !potPerPerson }">
-                <input
-                  class="cell-input tnum" type="number" :step="potStep"
-                  min="0" inputmode="decimal" placeholder="0"
-                  :value="amountOf(m.id) ?? ''"
+              <template v-if="isPicked(m.id)" #trailing>
+                <UiAmountInput
+                  class="w-24"
+                  :model-value="amountOf(m.id)"
+                  :step="potStep" min="0" placeholder="0"
                   :disabled="!potPerPerson"
                   :aria-label="`${m.name} 的金額`"
-                  @input="setAmountOf(m.id, ($event.target as HTMLInputElement).value === ''
-                    ? null : Number(($event.target as HTMLInputElement).value))"
-                >
-              </div>
-            </div>
+                  @update:model-value="setAmountOf(m.id, $event)"
+                />
+              </template>
+            </UiToggleRow>
           </div>
 
           <!--
@@ -1123,22 +1077,18 @@ async function confirmDeleteMove() {
           -->
           <div v-if="potDirection === 'out'" class="mt-2.5">
             <UiAppButton
-              variant="ghost" block
+              variant="outline" block icon="lucide:split"
               :disabled="!!splitBlockedReason"
               @click="splitRemainingEqually"
             >
-              <Icon name="lucide:split" />
               平分剩餘 {{ formatMoney(Math.max(potRemainingMinor, 0), potCurrency) }}
             </UiAppButton>
-            <p
-              class="mt-1.5 text-xs leading-relaxed"
-              :style="{ color: splitBlockedReason ? 'var(--warn)' : 'var(--text-muted)' }"
-            >
-              <template v-if="splitBlockedReason">{{ splitBlockedReason }}</template>
-              <template v-else>
-                分給勾選的 {{ potPicked.length }} 個人。除不盡的餘數會分給前面幾個人,
-                所以加起來精確等於剩餘 —— 不會有 1 塊錢卡在公費裡歸不了零。
-              </template>
+            <UiNotice v-if="splitBlockedReason" variant="inline" tone="warn" class="mt-1.5">
+              {{ splitBlockedReason }}
+            </UiNotice>
+            <p v-else class="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+              分給勾選的 {{ potPicked.length }} 個人。除不盡的餘數會分給前面幾個人,
+              所以加起來精確等於剩餘 —— 不會有 1 塊錢卡在公費裡歸不了零。
             </p>
 
             <!--
@@ -1149,94 +1099,66 @@ async function confirmDeleteMove() {
             -->
             <div class="mt-2.5">
               <UiAppButton
-                variant="ghost" block
+                variant="outline" block icon="lucide:users"
                 :disabled="!!splitRestBlockedReason"
                 @click="splitRestEqually"
               >
-                <Icon name="lucide:users" />
                 其餘平分
                 <template v-if="!splitRestBlockedReason">
                   {{ formatMoney(restToSplitMinor, potCurrency) }} 給 {{ restReceivers.length }} 人
                 </template>
               </UiAppButton>
-              <p
-                class="mt-1.5 text-xs leading-relaxed"
-                :style="{ color: splitRestBlockedReason ? 'var(--warn)' : 'var(--text-muted)' }"
-              >
-                <template v-if="splitRestBlockedReason">{{ splitRestBlockedReason }}</template>
-                <template v-else>
-                  已經談好金額的人照你填的,剩下的
-                  {{ formatMoney(restToSplitMinor, potCurrency) }}
-                  平分給還沒填的那 {{ restReceivers.length }} 個人。
-                  <b>已經填好的數字不會被蓋掉。</b>
-                </template>
+              <UiNotice v-if="splitRestBlockedReason" variant="inline" tone="warn" class="mt-1.5">
+                {{ splitRestBlockedReason }}
+              </UiNotice>
+              <p v-else class="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                已經談好金額的人照你填的,剩下的
+                {{ formatMoney(restToSplitMinor, potCurrency) }}
+                平分給還沒填的那 {{ restReceivers.length }} 個人。
+                <b>已經填好的數字不會被蓋掉。</b>
               </p>
             </div>
           </div>
 
-          <p v-if="!people.length" class="mt-2 text-xs" style="color: var(--warn)">
+          <UiNotice v-if="!people.length" variant="inline" tone="warn" class="mt-2">
             這趟只有公費、沒有其他成員,先去「成員」頁加人。
-          </p>
-        </div>
+          </UiNotice>
+        </UiFieldGroup>
 
         <!-- 例外情況的逃生門:多數時候每人一樣,但不是規則 -->
-        <button
-          type="button"
-          class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left"
-          style="background: var(--bg-sunken)"
-          :aria-pressed="potPerPerson"
-          @click="togglePerPerson"
-        >
-          <span class="pick-box" :class="{ 'is-on': potPerPerson }">
-            <Icon v-if="potPerPerson" name="lucide:check" size="14" />
-          </span>
-          <span class="min-w-0 flex-1">
-            <span class="block text-sm">自訂金額</span>
-            <span class="block text-xs" style="color: var(--text-muted)">
-              <template v-if="potPerPerson">
-                金額改由每個人自己的欄位決定,上面那個共用欄位停用中。
-              </template>
-              <template v-else>
-                有人先墊多一點、或身上沒零錢的時候打開,可以逐人微調
-                (上面填好的金額會先帶進每個人)。
-              </template>
-            </span>
-          </span>
-        </button>
+        <UiToggleRow
+          control="switch"
+          class="rounded-xl bg-muted px-3"
+          label="自訂金額"
+          :description="potPerPerson
+            ? '金額改由每個人自己的欄位決定,上面那個共用欄位停用中。'
+            : '有人先墊多一點、或身上沒零錢的時候打開,可以逐人微調(上面填好的金額會先帶進每個人)。'"
+          :model-value="potPerPerson"
+          @update:model-value="togglePerPerson"
+        />
 
         <!-- 合計。這是送出前最後一道人眼檢查。 -->
-        <div
-          v-if="potEntries.length"
-          class="flex items-baseline justify-between gap-3 rounded-xl px-3 py-2.5"
-          style="background: var(--bg-sunken)"
-        >
-          <span class="text-xs" style="color: var(--text-muted)">
-            {{ potEntries.length }} 人 · 合計{{ potDirection === 'in' ? '投入' : '退還' }}
-          </span>
-          <span class="tnum text-base font-bold">
-            {{ formatMoney(potTotalMinor, potCurrency) }}
-          </span>
+        <div v-if="potEntries.length" class="rounded-xl bg-muted px-3 py-1.5">
+          <UiStatRow strong :label="`${potEntries.length} 人 · 合計${potDirection === 'in' ? '投入' : '退還'}`">
+            <UiMoney :minor="potTotalMinor" :currency="potCurrency" />
+          </UiStatRow>
         </div>
 
-        <div v-if="potProblems.length" class="card p-3 text-sm" role="alert" style="border-color: var(--warn)">
-          <div v-for="p in potProblems" :key="p" class="flex items-center gap-2" style="color: var(--warn)">
-            <Icon name="lucide:alert-circle" class="shrink-0" /> {{ p }}
-          </div>
-        </div>
+        <UiNotice v-if="potProblems.length" tone="warn" alert :items="potProblems" />
 
-        <p v-if="potError" class="text-sm" role="alert" style="color: var(--debit)">
+        <UiNotice v-if="potError" tone="debit">
           {{ potError }}
-        </p>
+        </UiNotice>
       </div>
 
-      <div class="mt-4 flex gap-2">
-        <UiAppButton variant="ghost" block @click="potSheetOpen = false">
+      <template #footer>
+        <UiAppButton variant="ghost" block :disabled="potSaving" @click="potSheetOpen = false">
           取消
         </UiAppButton>
-        <UiAppButton variant="primary" block :loading="potSaving" :disabled="!potCanSubmit" @click="submitPot">
+        <UiAppButton block :loading="potSaving" :disabled="!potCanSubmit" @click="submitPot">
           記下來
         </UiAppButton>
-      </div>
+      </template>
     </UiAppSheet>
 
     <!--
@@ -1244,34 +1166,31 @@ async function confirmDeleteMove() {
       文案必須說出後果:剩餘會從多少變成多少。只問「確定刪除?」等於要使用者
       自己心算公費還剩多少 —— 而那正是他刪這筆的原因。
     -->
-    <UiAppSheet
+    <UiConfirmSheet
       :open="!!deleteTarget"
       title="刪掉這筆公費金流?"
-      :dismissible="!deletingMove"
+      confirm-label="刪除"
+      destructive
+      :loading="deletingMove"
+      :error="deleteError"
       @update:open="(v) => !v && (deleteTarget = null)"
+      @confirm="confirmDeleteMove"
     >
-      <div v-if="deleteTarget" class="space-y-3">
-        <div class="rounded-xl px-3 py-2.5" style="background: var(--bg-sunken)">
-          <div class="flex items-center gap-2">
-            <span
-              class="move-dir"
-              :style="deleteTarget.direction === 'in'
-                ? { background: 'color-mix(in oklab, var(--credit) 15%, transparent)', color: 'var(--credit)' }
-                : { background: 'color-mix(in oklab, var(--warn) 18%, transparent)', color: 'var(--warn)' }"
-            >
-              {{ deleteTarget.direction === 'in' ? '投入' : '退還' }}
-            </span>
-            <span class="min-w-0 flex-1 truncate text-sm">{{ memberName(deleteTarget.member_id) }}</span>
-            <UiMoney :minor="deleteTarget.amount_minor" :currency="deleteTarget.currency" size="sm" />
+      <template v-if="deleteTarget">
+        <div class="rounded-xl bg-muted px-3 py-2.5">
+          <div class="flex items-center gap-2 text-foreground">
+            <ScBadge variant="neutral">{{ deleteTarget.direction === 'in' ? '投入' : '退還' }}</ScBadge>
+            <span class="min-w-0 flex-1 truncate">{{ memberName(deleteTarget.member_id) }}</span>
+            <UiMoney :minor="deleteTarget.amount_minor" :currency="deleteTarget.currency" />
           </div>
-          <p class="mt-1 text-[0.6875rem]" style="color: var(--text-muted)">
+          <p class="mt-1 text-xs">
             <span class="tnum">{{ moveTimeText(deleteTarget.settled_at) }}</span>
             <span class="mx-1">·</span>
             <span>{{ CURRENCY_LABEL[deleteTarget.currency] ?? deleteTarget.currency }}</span>
           </p>
         </div>
 
-        <p class="text-sm leading-relaxed">
+        <p class="text-foreground">
           刪掉之後,{{ CURRENCY_LABEL[deleteTarget.currency] ?? deleteTarget.currency }}的{{ pot?.name ?? '公費' }}剩餘會從
           <span class="tnum font-semibold">{{ formatMoney(remainingOf(deleteTarget.currency), deleteTarget.currency) }}</span>
           變成
@@ -1279,219 +1198,10 @@ async function confirmDeleteMove() {
           這筆會從歷史裡整個消失,無法復原。
         </p>
 
-        <p v-if="remainingAfter(deleteTarget, 0) < 0" class="flex items-start gap-1.5 text-xs leading-relaxed"
-           style="color: var(--warn)">
-          <Icon name="lucide:circle-alert" size="14" class="mt-px shrink-0" />
-          <span>這會讓剩餘變成負的(公費付出去的比手上的多),伺服器會擋下來。</span>
-        </p>
-
-        <p v-if="deleteError" class="text-sm leading-relaxed" role="alert" style="color: var(--debit)">
-          {{ deleteError }}
-        </p>
-      </div>
-
-      <template #footer>
-        <UiAppButton variant="ghost" block :disabled="deletingMove" @click="deleteTarget = null">
-          取消
-        </UiAppButton>
-        <UiAppButton variant="primary" block :loading="deletingMove" @click="confirmDeleteMove">
-          刪除
-        </UiAppButton>
+        <UiNotice v-if="remainingAfter(deleteTarget, 0) < 0" variant="inline" tone="warn">
+          這會讓剩餘變成負的(公費付出去的比手上的多),伺服器會擋下來。
+        </UiNotice>
       </template>
-    </UiAppSheet>
+    </UiConfirmSheet>
   </div>
 </template>
-
-<style scoped>
-/*
- * 首屏摘要的一列。窄螢幕排成「幣別 / 花了 / 公費剩」三格一行,
- * 金額用 tnum 對齊,幣別欄固定寬度,兩個數字的左緣才不會因為
- * 「日幣」和「台幣」字寬相同、但未來多一個「歐元」就歪掉。
- */
-.glance-row {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-}
-.glance-cur {
-  flex-shrink: 0;
-  width: 2.5rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.glance-cell {
-  display: flex;
-  flex: 1 1 0;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.0625rem;
-}
-.glance-label {
-  font-size: 0.6875rem;
-  color: var(--text-muted);
-}
-
-/* 顏色一律走 main.css 的變數,深色模式自動跟著換。 */
-
-.link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: 32px;
-  padding-inline: 0.5rem;
-  border-radius: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--brand);
-  transition: background-color 0.15s ease;
-}
-@media (hover: hover) {
-  .link-btn:hover {
-    background: color-mix(in oklab, var(--brand) 10%, transparent);
-  }
-  .link-danger:hover {
-    background: color-mix(in oklab, var(--debit) 10%, transparent);
-  }
-}
-.link-btn:disabled {
-  opacity: 0.45;
-  pointer-events: none;
-}
-/* 刪除是唯一不可復原的動作,顏色要和「改金額」分得開 */
-.link-danger {
-  color: var(--debit);
-}
-
-/* 卡片內的列表分隔線 / 欄名列。和結算頁用同一組名字,不另外發明。 */
-.divided > * + * {
-  border-top: 1px solid var(--border);
-}
-.row-head {
-  background: var(--bg-sunken);
-  border-bottom: 1px solid var(--border);
-}
-
-/* 金流紀錄的展開入口。做成一整條可按的列,手指好按。 */
-.moves-toggle {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 44px;
-  padding-inline: 0.75rem;
-  border-radius: 0.75rem;
-  background: var(--bg-sunken);
-  color: var(--text);
-  transition: background-color 0.15s ease;
-}
-@media (hover: hover) {
-  .moves-toggle:hover {
-    background: color-mix(in oklab, var(--brand) 8%, var(--bg-sunken));
-  }
-}
-
-/* 投入 / 退還的方向標。逐筆列表裡這是第一眼要分辨的東西。 */
-.move-dir {
-  flex-shrink: 0;
-  padding: 0.125rem 0.4rem;
-  border-radius: 0.375rem;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.pick-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  border-radius: 0.75rem;
-  padding-right: 0.25rem;
-  transition: background-color 0.15s ease;
-}
-.pick-row.is-on {
-  background: var(--bg-sunken);
-}
-.pick-toggle {
-  display: flex;
-  flex: 1 1 0;
-  min-width: 0;
-  align-items: center;
-  gap: 0.625rem;
-  min-height: 48px;
-  padding-inline: 0.5rem;
-  border-radius: 0.75rem;
-  font-size: 0.9375rem;
-  color: var(--text);
-  text-align: left;
-}
-.pick-box {
-  display: grid;
-  place-items: center;
-  width: 1.375rem;
-  height: 1.375rem;
-  flex-shrink: 0;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--bg-elevated);
-  color: var(--brand-text);
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-.pick-box.is-on {
-  border-color: transparent;
-  background: var(--brand);
-}
-
-.pick-amount {
-  display: flex;
-  align-items: center;
-  width: 7rem;
-  flex-shrink: 0;
-  min-height: 44px;
-  margin-block: 0.125rem;
-  padding-inline: 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--bg-elevated);
-  transition: border-color 0.15s ease;
-}
-.pick-amount:focus-within {
-  border-color: var(--brand);
-}
-/* 共用模式下這一欄是唯讀的鏡子(顯示上面填的金額),要看得出來不能打字 */
-.pick-amount.is-off {
-  background: transparent;
-  border-color: transparent;
-}
-.cell-input:disabled {
-  color: var(--text-muted);
-  cursor: not-allowed;
-}
-.cell-input {
-  flex: 1 1 0;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  outline: none;
-  text-align: right;
-  font-size: 0.9375rem;
-  color: var(--text);
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-.cell-input::-webkit-outer-spin-button,
-.cell-input::-webkit-inner-spin-button {
-  appearance: none;
-  margin: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .link-btn,
-  .pick-row,
-  .pick-box,
-  .pick-amount,
-  .moves-toggle {
-    transition: none;
-  }
-}
-</style>

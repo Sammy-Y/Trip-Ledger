@@ -77,33 +77,25 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
 </script>
 
 <template>
-  <section class="card overflow-hidden" :aria-label="`${label}本次要結算`">
-    <header class="head">
-      <div class="min-w-0 flex-1">
-        <h4 class="text-sm font-semibold">本次要結算</h4>
-        <p class="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-          <!-- 沒東西可結的時候不要宣告「會是第 N 次」—— 那一輪根本不會發生 -->
-          <template v-if="nothingToDo">【{{ label }}】</template>
-          <template v-else>
-            【{{ label }}】這一輪會是第 <span class="tnum">{{ block.seq }}</span> 次結算
-          </template>
-        </p>
-      </div>
-      <span v-if="!nothingToDo" class="seq-badge tnum">第 {{ block.seq }} 次</span>
+  <section class="overflow-hidden rounded-2xl border bg-card" :aria-label="`${label}本次要結算`">
+    <header class="border-b px-4 py-3">
+      <!-- 沒東西可結的時候不要宣告「會是第 N 次」—— 那一輪根本不會發生 -->
+      <UiSectionHeader
+        as="h4"
+        title="本次要結算"
+        :description="nothingToDo ? `【${label}】` : `【${label}】這一輪會是第 ${block.seq} 次結算`"
+      >
+        <template v-if="!nothingToDo" #action>
+          <ScBadge variant="neutral" class="tnum">第 {{ block.seq }} 次</ScBadge>
+        </template>
+      </UiSectionHeader>
     </header>
 
     <div class="space-y-4 p-4">
       <!-- ── 被擋住:寧可不結也不要寫入錯的金額 ── -->
-      <p v-if="blocked" class="blocked">
-        <Icon
-          name="lucide:shield-alert"
-          size="16"
-          class="mt-px shrink-0"
-          style="color: var(--debit)"
-          aria-hidden="true"
-        />
-        <span>{{ blocked }}</span>
-      </p>
+      <UiNotice v-if="blocked" tone="warn" icon="lucide:shield-alert">
+        {{ blocked }}
+      </UiNotice>
 
       <!-- ── 完全沒事可做 ── -->
       <UiEmptyState
@@ -117,54 +109,40 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
       <template v-if="!nothingToDo">
         <!-- ═════ ① 明細 ═════ -->
         <section>
-          <div class="sect-head">
-            <h5 class="sect-title">
-              <Icon name="lucide:receipt-text" size="13" aria-hidden="true" />
-              <span>要列入的明細</span>
-              <span class="sect-count tnum">{{ itemCount }} 筆</span>
-            </h5>
-            <button
-              v-if="itemCount"
-              type="button"
-              class="toggle"
-              :aria-expanded="detailOpen"
-              :aria-controls="`round-items-${block.currency}`"
-              @click="detailOpen = !detailOpen"
-            >
-              <Icon
-                name="lucide:chevron-down"
-                size="13"
-                class="transition-transform duration-200"
-                :class="detailOpen ? '' : '-rotate-90'"
-                aria-hidden="true"
-              />
-              {{ detailOpen ? '收起明細' : '展開明細' }}
-            </button>
-          </div>
+          <!-- keep-mounted:收起來只是藏,不重建那一長串 -->
+          <UiDisclosure v-if="itemCount" v-model:open="detailOpen" as="h5" keep-mounted content-class="pt-2">
+            <template #trigger>
+              <Icon name="lucide:receipt-text" size="13" class="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span class="text-xs font-semibold text-muted-foreground">要列入的明細</span>
+              <ScBadge as="span" variant="neutral" class="tnum">{{ itemCount }} 筆</ScBadge>
+            </template>
+            <template #meta>{{ detailOpen ? '收起明細' : '展開明細' }}</template>
 
-          <template v-if="itemCount">
-            <div v-show="detailOpen" :id="`round-items-${block.currency}`" class="mt-2">
-              <SettleRoundItemList
-                :items="items"
-                :currency="block.currency"
-                :names="names"
-                :pot-id="potId"
-              />
-            </div>
+            <SettleRoundItemList
+              :items="items"
+              :currency="block.currency"
+              :names="names"
+              :pot-id="potId"
+            />
+          </UiDisclosure>
+
+          <template v-else>
+            <UiSectionHeader as="h5" size="xs" icon="lucide:receipt-text" title="要列入的明細" :count="`${itemCount} 筆`" />
+            <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+              這個幣別沒有新的明細 —— 下面的轉帳是之前結算後還沒還完的部分。
+            </p>
           </template>
-
-          <p v-else class="hint">
-            這個幣別沒有新的明細 —— 下面的轉帳是之前結算後還沒還完的部分。
-          </p>
         </section>
 
         <!-- ═════ ② 結果 ═════ -->
-        <section class="topline">
-          <h5 class="sect-title">
-            <Icon name="lucide:arrow-left-right" size="13" aria-hidden="true" />
-            <span>結算結果</span>
-            <span v-if="recorded.length" class="sect-count tnum">{{ recorded.length }} 筆轉帳</span>
-          </h5>
+        <section class="border-t pt-3.5">
+          <UiSectionHeader
+            as="h5"
+            size="xs"
+            icon="lucide:arrow-left-right"
+            title="結算結果"
+            :count="recorded.length ? `${recorded.length} 筆轉帳` : undefined"
+          />
 
           <template v-if="recorded.length">
             <SettleRoundTransferList
@@ -175,8 +153,8 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
               tone="recorded"
               class="mt-2"
             />
-            <p class="hint">
-              金額是把<strong class="font-medium text-[var(--text)]">整趟到現在</strong>的共同花費<template
+            <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+              金額是把<strong class="font-medium text-foreground">整趟到現在</strong>的共同花費<template
                 v-if="potId"
               >(含{{ potName }}付掉的)</template>一起抵銷後的結果,不是上面那幾筆的加總 ——
               只算未結的那一小段會重複要錢,所以刻意不那樣算。
@@ -184,7 +162,7 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
             </p>
           </template>
 
-          <p v-else-if="stampOnly" class="hint mt-1">
+          <p v-else-if="stampOnly" class="mt-2 text-xs leading-relaxed text-muted-foreground">
             算下來沒有人需要轉帳給別人。結算仍然有意義:它會把上面
             <span class="tnum">{{ itemCount }}</span> 筆標記成「已列入第
             <span class="tnum">{{ block.seq }}</span> 次結算」,下一輪就從還沒標記的地方開始。
@@ -193,7 +171,7 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
       </template>
 
       <!-- ═════ ③ 動作 ═════ -->
-      <div v-if="!nothingToDo" class="topline">
+      <div v-if="!nothingToDo" class="border-t pt-3.5">
         <UiAppButton
           block
           icon="lucide:stamp"
@@ -204,8 +182,12 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
           結算這一輪(第 {{ block.seq }} 次)
         </UiAppButton>
 
-        <p class="hint mt-2 text-center">
+        <p class="mt-2 text-center text-xs leading-relaxed text-muted-foreground">
           <template v-if="blocked">先把上面的問題修好才能結算。</template>
+          <!-- 取消過還款之後可以只有轉帳、沒有新明細 -->
+          <template v-else-if="!itemCount">
+            按下去會記下上面 <span class="tnum">{{ recorded.length }}</span> 筆轉帳。下一步會再確認一次。
+          </template>
           <template v-else>
             按下去會把
             <span class="tnum">{{ itemCount }}</span> 筆明細標記成「已列入第
@@ -218,97 +200,3 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
     </div>
   </section>
 </template>
-
-<style scoped>
-/* 顏色一律走 main.css 的變數,深色模式自動跟著換 */
-.head {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
-  background: var(--bg-sunken);
-  border-bottom: 1px solid var(--border);
-}
-.seq-badge {
-  flex-shrink: 0;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  background: color-mix(in oklab, var(--brand) 14%, transparent);
-  color: var(--brand);
-}
-
-.sect-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-.sect-title {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-muted);
-}
-.sect-count {
-  padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
-  font-size: 0.625rem;
-  font-weight: 500;
-  background: color-mix(in oklab, var(--brand) 12%, transparent);
-  color: var(--brand);
-}
-.toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: 32px;
-  padding-inline: 0.5rem;
-  margin-right: -0.5rem;
-  border-radius: 0.5rem;
-  font-size: 0.6875rem;
-  color: var(--text-muted);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-@media (hover: hover) {
-  .toggle:hover {
-    background: var(--bg-sunken);
-    color: var(--text);
-  }
-}
-
-.topline {
-  padding-top: 0.875rem;
-  border-top: 1px solid var(--border);
-}
-
-.hint {
-  margin-top: 0.5rem;
-  font-size: 0.6875rem;
-  line-height: 1.6;
-  color: var(--text-muted);
-}
-
-.blocked {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  border-radius: 0.75rem;
-  font-size: 0.8125rem;
-  line-height: 1.6;
-  background: color-mix(in oklab, var(--debit) 10%, transparent);
-  border: 1px solid color-mix(in oklab, var(--debit) 35%, var(--border));
-  color: var(--text);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .toggle {
-    transition: none;
-  }
-}
-</style>

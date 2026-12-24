@@ -3,6 +3,7 @@ import type {
   Balance, Net, RoundPreview, RoundPreviewBlock, SettlementRound, Transfer,
 } from '~~/shared/types';
 import { CURRENCY_LABEL, formatMoney } from '~~/shared/money';
+import { transferText } from '~/lib/transfer-text';
 
 /**
  * 結算 —— 「誰要給誰多少錢」。這頁是整個產品存在的理由。
@@ -199,13 +200,39 @@ const roundsFirstLoad = computed(
   () => roundsState.status.value === 'pending' && rounds.value.length === 0,
 );
 
+// ── 手動記的還款(「標記已還款」那些) ─────────────────────────
+interface Repayment {
+  id: string;
+  from_member: string;
+  to_member: string;
+  currency: string;
+  amount_minor: number;
+  settled_at: string;
+  note: string | null;
+}
+
+const repaymentsState = useAsyncData<Repayment[]>(
+  () => `settlements:${tripId.value}`,
+  async () => (await api.get<{ settlements: Repayment[] }>(
+    `/api/trips/${encodeURIComponent(tripId.value)}/settlements`,
+  )).settlements,
+  {
+    enabled: computed(() => !!tripId.value),
+    default: () => [],
+    deep: false,
+    dedupe: 'defer',
+  },
+);
+const repayments = computed<Repayment[]>(() => repaymentsState.data.value ?? []);
+const repaymentsError = computed(() => messageOf(repaymentsState.error.value));
+
 function toggleRound(id: string): void {
   openRoundId.value = openRoundId.value === id ? null : id;
 }
 
 const refreshing = ref(false);
 /**
- * 任何寫入之後都要重抓**全部四份**。
+ * 任何寫入之後都要重抓**全部五份**。
  *
  * 少抓一份就會出現「畫面上還是舊的」而使用者照著舊畫面再按一次 ——
  * 結算和標記還款都是寫真實金錢的操作,重複寫入就是重複要錢。
@@ -218,6 +245,7 @@ async function reload(): Promise<void> {
       balanceState.refresh({ dedupe: 'cancel' }),
       previewState.refresh({ dedupe: 'cancel' }),
       roundsState.refresh({ dedupe: 'cancel' }),
+      repaymentsState.refresh({ dedupe: 'cancel' }),
       openRoundId.value ? detailState.refresh({ dedupe: 'cancel' }) : Promise.resolve(),
     ]);
   }
@@ -486,7 +514,7 @@ async function confirmSettle(): Promise<void> {
       amount_minor: t.amountMinor,
     });
     confirmOpen.value = false;
-    flash(`已記下還款:${t.fromName} → ${t.toName} ${formatMoney(t.amountMinor, t.currency)}`);
+    toast.success(`已記下還款:${t.fromName} → ${t.toName} ${formatMoney(t.amountMinor, t.currency)}`);
     await reload();
   }
   catch (e) {
@@ -554,10 +582,15 @@ async function confirmClose(): Promise<void> {
     );
     closeOpen.value = false;
     const n = (b.recorded ?? []).length;
-    flash(
-      `已完成【${CURRENCY_LABEL[b.currency] ?? b.currency}】第 ${res?.seq ?? b.seq} 次結算`
-      + `:${b.item_count} 筆明細已標記為「已列入第 ${res?.seq ?? b.seq} 次結算」`
-      + (n ? `,${n} 筆轉帳已記為已付款。` : '。'),
+    const seq = res?.seq ?? b.seq;
+    // 取消過還款之後可以只有轉帳、沒有新明細
+    const done = [
+      b.item_count ? `${b.item_count} 筆明細已標記為「已列入第 ${seq} 次結算」` : '',
+      n ? `${n} 筆轉帳已記為已付款` : '',
+    ].filter(Boolean).join(',');
+    toast.success(
+      `已完成【${CURRENCY_LABEL[b.currency] ?? b.currency}】第 ${seq} 次結算:${done}。`,
+      { duration: 6000 },
     );
     // 剛結完的那一輪自動展開,使用者馬上看得到「記下了什麼」
     if (res?.id) openRoundId.value = res.id;
@@ -584,7 +617,9 @@ const reverting = ref(false);
 const revertError = ref<string | null>(null);
 
 /** 有寫入正在進行 → 其他寫入按鈕全部鎖住,不要讓同一個人同時改兩處帳 */
-const busy = computed(() => posting.value || closing.value || reverting.value);
+const busy = computed(
+  () => posting.value || closing.value || reverting.value || cancelling.value,
+);
 
 function askRevert(round: SettlementRound): void {
   revertTarget.value = round;
@@ -602,9 +637,11 @@ async function confirmRevert(): Promise<void> {
       `/api/trips/${encodeURIComponent(tripId.value)}/rounds/${encodeURIComponent(r.id)}`,
     );
     revertOpen.value = false;
-    flash(
+    toast.success(
       `已撤銷【${CURRENCY_LABEL[r.currency] ?? r.currency}】第 ${r.seq} 次結算`
-      + `:${r.transfer_count} 筆轉帳已刪除,${r.item_count} 筆明細回到「還沒結算」。`,
+      + `:${r.transfer_count} 筆轉帳已刪除`
+      + (r.item_count ? `,${r.item_count} 筆明細回到「還沒結算」。` : '。'),
+      { duration: 6000 },
     );
     // 保持展開:撤銷後那一輪的內容會變空,使用者要看得到「真的撤掉了」
     openRoundId.value = r.id;
@@ -618,128 +655,147 @@ async function confirmRevert(): Promise<void> {
   }
 }
 
-// ── 成功提示 ──────────────────────────────────────────────────
-const flashMessage = ref<string | null>(null);
-let flashTimer: ReturnType<typeof setTimeout> | undefined;
+// ── 取消一筆手動記的還款 ──────────────────────────────────────
+const cancelOpen = ref(false);
+const cancelTarget = ref<Repayment | null>(null);
+const cancelling = ref(false);
+const cancelError = ref<string | null>(null);
 
-function flash(message: string): void {
-  flashMessage.value = message;
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => {
-    flashMessage.value = null;
-  }, 6000);
+function askCancel(r: Repayment): void {
+  cancelTarget.value = r;
+  cancelError.value = null;
+  cancelOpen.value = true;
 }
 
-onBeforeUnmount(() => clearTimeout(flashTimer));
+async function confirmCancel(): Promise<void> {
+  const r = cancelTarget.value;
+  if (!r || cancelling.value) return;
+  cancelling.value = true;
+  cancelError.value = null;
+  try {
+    await api.del(
+      `/api/trips/${encodeURIComponent(tripId.value)}/settlements/${encodeURIComponent(r.id)}`,
+    );
+    cancelOpen.value = false;
+    toast.success(
+      `已取消還款:${memberName(r.from_member)} → ${memberName(r.to_member)} `
+      + formatMoney(r.amount_minor, r.currency),
+    );
+    await reload();
+  }
+  catch (e) {
+    if ((e as { statusCode?: number }).statusCode === 404) {
+      // 先關面板:toast 在面板底下看不到
+      cancelOpen.value = false;
+      toast.warn('這筆還款紀錄已經不在了,可能是別人剛取消的。畫面已重新整理。');
+      await reload();
+    }
+    else {
+      cancelError.value = (e as Error).message;
+    }
+  }
+  finally {
+    cancelling.value = false;
+  }
+}
+
+// ── 複製 / 分享待轉帳清單 ─────────────────────────────────────
+const toast = useToast();
+const { copyText, canShare, shareText } = useShareText();
+
+/** 直接吃畫面上那份已排序的 transfers,不重算 */
+function listText(s: CurrencySection): string {
+  // 帶上日期:貼到群組後看得出是哪一天的快照
+  const d = new Date();
+  return transferText({
+    currency: s.code,
+    heading: `【${s.label}】待轉帳(${d.getMonth() + 1}/${d.getDate()})`,
+    transfers: s.transfers,
+    nameOf: memberName,
+  });
+}
+
+async function copyList(s: CurrencySection): Promise<void> {
+  if (await copyText(listText(s))) toast.success('已複製轉帳清單');
+  else toast.error('沒辦法複製,請截圖或手動抄下來');
+}
+
+async function shareList(s: CurrencySection): Promise<void> {
+  if (await shareText({ text: listText(s) }) === 'failed') toast.error('沒辦法分享,請改用「複製清單」');
+}
+
+/** 幣別標題下面那一行 */
+function sectionStatus(s: CurrencySection): string {
+  // 「已簡化」不是「最少」:最小化轉帳筆數可歸約到 Subset Sum,是 NP-Complete
+  if (s.transfers.length) return `${s.code} · 已簡化為 ${s.transfers.length} 筆轉帳`;
+  // 還有淨額卻沒有轉帳建議 → 不能說「已結清」
+  return `${s.code} · ${s.nets.length ? '人跟人之間不用轉帳' : '這個幣別已結清'}`;
+}
 </script>
 
 <template>
-  <div class="space-y-5 md:space-y-6">
+  <div class="space-y-6 md:space-y-8">
     <!-- ───────── 頁首 ───────── -->
-    <header class="flex items-start justify-between gap-3">
-      <div class="min-w-0">
-        <h2 class="text-xl leading-tight font-semibold md:text-2xl">結算</h2>
-        <p class="mt-1 text-sm leading-relaxed text-[var(--text-muted)]">
-          誰要給誰多少錢。日幣和台幣各自結算,不會加在一起。
-        </p>
-      </div>
-      <UiAppButton
-        variant="ghost"
-        icon="lucide:refresh-cw"
-        aria-label="重新計算"
-        :loading="refreshing"
-        @click="reload"
-      />
-    </header>
-
-    <!-- ───────── 記下還款的成功提示 ───────── -->
-    <Transition name="flash">
-      <div
-        v-if="flashMessage"
-        class="card flex items-start gap-2.5 p-3.5"
-        role="status"
-        style="border-color: color-mix(in oklab, var(--credit) 38%, var(--border))"
-      >
-        <Icon
-          name="lucide:circle-check"
-          size="18"
-          class="mt-px shrink-0"
-          style="color: var(--credit)"
+    <UiSectionHeader
+      as="h2"
+      size="lg"
+      title="結算"
+      description="誰要給誰多少錢。日幣和台幣各自結算,不會加在一起。"
+    >
+      <template #action>
+        <UiAppButton
+          variant="outline"
+          icon="lucide:refresh-cw"
+          aria-label="重新計算"
+          :loading="refreshing"
+          @click="reload"
         />
-        <p class="min-w-0 flex-1 text-sm leading-relaxed">{{ flashMessage }}</p>
-        <button
-          type="button"
-          class="-m-1 shrink-0 rounded-full p-1 text-[var(--text-muted)] transition active:scale-90"
-          aria-label="關閉提示"
-          @click="flashMessage = null"
-        >
-          <Icon name="lucide:x" size="16" />
-        </button>
-      </div>
-    </Transition>
+      </template>
+    </UiSectionHeader>
 
     <!-- ───────── 載入 / 錯誤 ───────── -->
     <template v-if="firstLoad">
       <div class="space-y-3">
-        <div class="h-5 w-24 animate-pulse rounded-md bg-[var(--bg-sunken)]" />
-        <div class="grid gap-2.5 lg:grid-cols-2">
+        <ScSkeleton class="h-5 w-24 rounded-md bg-muted" />
+        <div class="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
           <UiLoadingBlock :rows="2" label="正在計算結算金額" />
           <UiLoadingBlock :rows="2" class="hidden lg:block" />
         </div>
-        <div class="card p-4">
+        <div class="rounded-2xl border bg-card p-4">
           <UiLoadingBlock :rows="3" variant="plain" />
         </div>
       </div>
     </template>
 
-    <div
-      v-else-if="loadError && !balance"
-      class="card p-5 text-center"
-      style="border-color: color-mix(in oklab, var(--debit) 35%, var(--border))"
-    >
-      <Icon
-        name="lucide:cloud-alert"
-        size="26"
-        class="mx-auto mb-2"
-        style="color: var(--debit)"
-      />
-      <p class="text-sm font-semibold">算不出結算金額</p>
-      <p class="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-[var(--text-muted)]">
-        {{ loadError }}
-      </p>
-      <UiAppButton
-        class="mt-4"
-        variant="ghost"
-        icon="lucide:rotate-cw"
-        :loading="refreshing"
-        @click="reload"
-      >
-        再試一次
-      </UiAppButton>
-    </div>
+    <UiNotice v-else-if="loadError && !balance" tone="debit" title="算不出結算金額">
+      {{ loadError }}
+      <template #action>
+        <UiAppButton
+          size="sm"
+          variant="outline"
+          icon="lucide:rotate-cw"
+          :loading="refreshing"
+          @click="reload"
+        >
+          再試一次
+        </UiAppButton>
+      </template>
+    </UiNotice>
 
     <template v-else-if="balance">
       <!-- refresh 失敗時舊數字還在畫面上,要講清楚「這不是最新的」 -->
-      <p
-        v-if="loadError"
-        class="flex items-start gap-2 text-xs leading-relaxed"
-        style="color: var(--warn)"
-      >
-        <Icon name="lucide:triangle-alert" size="14" class="mt-px shrink-0" />
-        <span>重新計算失敗({{ loadError }})。下面顯示的是上一次算出來的結果。</span>
-      </p>
+      <UiNotice v-if="loadError" variant="inline" tone="warn">
+        重新計算失敗({{ loadError }})。下面顯示的是上一次算出來的結果。
+      </UiNotice>
 
       <!-- ───────── 總覽 ───────── -->
       <section
         v-if="allSettled"
-        class="card p-6 text-center"
-        style="border-color: color-mix(in oklab, var(--credit) 38%, var(--border))"
+        class="flex flex-col items-center rounded-2xl border bg-card p-6 text-center"
       >
-        <div class="settled-badge">
-          <Icon name="lucide:check-check" size="26" />
-        </div>
+        <UiIconTile icon="lucide:check-check" tone="credit" size="lg" class="mb-3" />
         <p class="text-base font-semibold">人跟人之間已經全部結清</p>
-        <p class="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-[var(--text-muted)]">
+        <p class="mt-1.5 max-w-sm text-sm leading-relaxed text-muted-foreground">
           每個幣別的墊款都對得上,沒有人需要再轉帳給誰。之後再記共同花費,這裡會重新算。
         </p>
         <!--
@@ -747,24 +803,19 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
           信封裡可能還有現金。金額不寫在這裡 —— 各幣別的那一行已經有了,
           這裡只負責讓人知道還有一步要做。
         -->
-        <p
-          v-if="potId"
-          class="mx-auto mt-2.5 max-w-sm text-xs leading-relaxed text-[var(--text-muted)]"
-        >
+        <p v-if="potId" class="mt-2.5 max-w-sm text-xs leading-relaxed text-muted-foreground">
           {{ potName }}裡如果還有現金,旅程結束到「總覽」按「退還」分回去 ——
           那一步不會出現在這頁的轉帳清單裡。
         </p>
       </section>
 
-      <section v-else-if="hasCurrencies" class="card flex items-center gap-3.5 p-4">
-        <div class="open-badge">
-          <Icon name="lucide:arrow-left-right" size="20" />
-        </div>
+      <section v-else-if="hasCurrencies" class="flex items-center gap-3.5 rounded-2xl border bg-card p-4">
+        <UiIconTile icon="lucide:arrow-left-right" />
         <div class="min-w-0">
           <p class="text-sm font-semibold">
             還有 <span class="tnum">{{ openTransferCount }}</span> 筆款要轉
           </p>
-          <p class="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">
+          <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
             分 <span class="tnum">{{ sections.length }}</span> 個幣別各自結算。
             一次結掉整輪用各幣別的「結算這一輪」;只有某個人先還了錢就按那一筆的「標記已還款」。
           </p>
@@ -772,7 +823,7 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
       </section>
 
       <!-- ───────── 還沒有共同花費 ───────── -->
-      <section v-if="!hasCurrencies" class="card">
+      <section v-if="!hasCurrencies" class="rounded-2xl border bg-card">
         <UiEmptyState
           icon="lucide:scale"
           title="還沒有東西可以結算"
@@ -791,26 +842,31 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
         class="space-y-3"
         :aria-label="`${s.label}結算`"
       >
-        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h3 class="text-lg font-semibold">
-            【{{ s.label }}】<span class="ml-1 text-xs font-normal text-[var(--text-muted)]">{{ s.code }}</span>
-          </h3>
-          <p class="text-xs text-[var(--text-muted)]">
-            <!-- 「已簡化」不是「最少」:最小化轉帳筆數可歸約到 Subset Sum,是 NP-Complete -->
-            <template v-if="s.transfers.length">
-              已簡化為 <span class="tnum font-medium text-[var(--text)]">{{ s.transfers.length }}</span> 筆轉帳
-            </template>
-            <!-- 還有淨額卻沒有轉帳建議 → 剩下的都在信封那一段,不能說「已結清」 -->
-            <template v-else-if="s.nets.length">人跟人之間不用轉帳</template>
-            <template v-else>這個幣別已結清</template>
-          </p>
+        <!-- 窄螢幕放不下時兩顆按鈕整組換到下一行,不要把標題擠成三行 -->
+        <div class="flex flex-wrap items-center justify-between gap-x-3">
+          <UiSectionHeader as="h3" class="min-w-40 flex-1" :title="`【${s.label}】`" :description="sectionStatus(s)" />
+          <div v-if="s.transfers.length" class="ml-auto flex">
+            <UiAppButton variant="plain" size="sm" icon="lucide:copy" class="px-2" @click="copyList(s)">
+              複製清單
+            </UiAppButton>
+            <UiAppButton
+              v-if="canShare"
+              variant="plain"
+              size="sm"
+              icon="lucide:share-2"
+              class="px-2"
+              @click="shareList(s)"
+            >
+              分享
+            </UiAppButton>
+          </div>
         </div>
 
         <!--
           轉帳建議。兩欄從 lg 才開始:md 的時候左側 rail 已經吃掉 240px,
           剩下的寬度切兩半會把名字擠成「小…」,不如先維持單欄。
         -->
-        <div v-if="s.transfers.length" class="grid gap-2.5 lg:grid-cols-2">
+        <div v-if="s.transfers.length" class="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
           <SettleTransferCard
             v-for="t in s.transfers"
             :key="t.key"
@@ -824,7 +880,7 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
           />
         </div>
         <!-- 只有部分幣別結清時才提示;全部結清時上面的總覽已經講過了,不要重複三次 -->
-        <div v-else-if="!allSettled" class="card">
+        <div v-else-if="!allSettled" class="rounded-2xl border bg-card">
           <UiEmptyState
             dense
             icon="lucide:circle-check"
@@ -833,16 +889,16 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
           />
         </div>
 
-        <p v-if="s.transfers.length" class="px-1 text-xs leading-relaxed text-[var(--text-muted)]">
+        <p v-if="s.transfers.length" class="px-1 text-xs leading-relaxed text-muted-foreground">
           某個人先把錢還了 → 按那一筆的「標記已還款」。
           今晚要一次把整輪結掉 → 用下面的「本次要結算」。
         </p>
 
         <!-- 每人淨額 -->
-        <div v-if="s.nets.length || s.settledNames.length" class="card overflow-hidden">
-          <div class="row-head flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-4 py-2.5">
-            <h4 class="text-xs font-semibold">每人淨額</h4>
-            <p class="text-[0.6875rem] text-[var(--text-muted)]">
+        <div v-if="s.nets.length || s.settledNames.length" class="overflow-hidden rounded-2xl border bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-b px-4 py-2.5">
+            <UiSectionHeader as="h4" size="xs" tone="default" title="每人淨額" />
+            <p class="text-[0.6875rem] text-muted-foreground">
               綠 + = 應收(還可以收回)· 紅 − = 應付(還要付出去)
             </p>
           </div>
@@ -856,24 +912,16 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
             **現在不要去動它** —— 少了後半句,看到一筆餘額的人會直接開始
             跟朋友分錢,而那筆現金明天還要買車票。
           -->
-          <div v-if="s.pot" class="pot-line">
-            <div class="flex items-baseline justify-between gap-3">
-              <p class="flex items-center gap-1.5 text-xs font-semibold">
-                <Icon
-                  name="lucide:piggy-bank"
-                  size="14"
-                  class="shrink-0"
-                  style="color: var(--brand)"
-                />
-                {{ potName }}{{ s.pot.remainingMinor < 0 ? '超支' : '還剩' }}
-              </p>
-              <UiMoney
-                :minor="Math.abs(s.pot.remainingMinor)"
-                :currency="s.code"
-              />
-            </div>
+          <div v-if="s.pot" class="border-b bg-muted px-4 py-3">
+            <UiStatRow>
+              <template #label>
+                <Icon name="lucide:piggy-bank" size="14" class="shrink-0" aria-hidden="true" />
+                <span class="truncate font-semibold text-foreground">{{ potName }}{{ s.pot.remainingMinor < 0 ? '超支' : '還剩' }}</span>
+              </template>
+              <UiMoney :minor="Math.abs(s.pot.remainingMinor)" :currency="s.code" />
+            </UiStatRow>
 
-            <p class="mt-1.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+            <p class="mt-1 text-[0.6875rem] leading-relaxed text-muted-foreground">
               投入 <span class="tnum">{{ formatMoney(s.pot.contributedMinor, s.code) }}</span>
               <template v-if="s.pot.spentMinor">
                 、{{ potName }}付掉 <span class="tnum">{{ formatMoney(s.pot.spentMinor, s.code) }}</span>
@@ -891,14 +939,14 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
               <template v-else>
                 信封剛好用完。
               </template>
-              <span class="block mt-1">
+              <span class="mt-1 block">
                 {{ potName }}付掉的支出不會出現在下面的淨額裡 ——
                 那筆錢在記帳當下就從信封扣掉了,沒有人要為它還錢給誰。
               </span>
             </p>
           </div>
 
-          <div class="divided">
+          <div class="divide-y">
             <SettleMemberBalanceRow
               v-for="n in s.nets"
               :key="n.memberId"
@@ -910,9 +958,9 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
 
             <p
               v-if="s.settledNames.length"
-              class="flex items-start gap-2 px-4 py-3 text-xs leading-relaxed text-[var(--text-muted)]"
+              class="flex items-start gap-2 px-4 py-3 text-xs leading-relaxed text-muted-foreground"
             >
-              <Icon name="lucide:check" size="14" class="mt-0.5 shrink-0" />
+              <Icon name="lucide:check" size="14" class="mt-0.5 shrink-0" aria-hidden="true" />
               <span>
                 <template v-if="s.nets.length">其他人在{{ s.label }}沒有未結的金額:</template>
                 <template v-else>所有人在{{ s.label }}都沒有未結的金額:</template>
@@ -938,17 +986,10 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
           :rows="2"
           label="正在整理這次要結算的明細"
         />
-        <p
-          v-else-if="previewError"
-          class="flex items-start gap-2 px-1 text-xs leading-relaxed"
-          style="color: var(--warn)"
-        >
-          <Icon name="lucide:triangle-alert" size="14" class="mt-px shrink-0" />
-          <span>
-            載不到「本次要結算」的明細({{ previewError }})。上面的淨額與轉帳建議還是正確的,
-            只是現在沒辦法結算這一輪。
-          </span>
-        </p>
+        <UiNotice v-else-if="previewError" variant="inline" tone="warn" class="px-1">
+          載不到「本次要結算」的明細({{ previewError }})。上面的淨額與轉帳建議還是正確的,
+          只是現在沒辦法結算這一輪。
+        </UiNotice>
       </section>
 
       <!--
@@ -961,11 +1002,11 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
         class="space-y-3"
         :aria-label="`${b.currency}結算`"
       >
-        <h3 class="text-lg font-semibold">
-          【{{ CURRENCY_LABEL[b.currency] ?? b.currency }}】<span
-            class="ml-1 text-xs font-normal text-[var(--text-muted)]"
-          >{{ b.currency }}</span>
-        </h3>
+        <UiSectionHeader
+          as="h3"
+          :title="`【${CURRENCY_LABEL[b.currency] ?? b.currency}】`"
+          :description="b.currency"
+        />
         <SettleRoundPanel
           :block="b"
           :names="memberMap"
@@ -979,68 +1020,50 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
 
       <!-- ───────── 每人這趟總花費 ───────── -->
       <section v-if="showTotals" class="space-y-3">
-        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h3 class="text-lg font-semibold">每人這趟花費</h3>
-          <p class="text-xs text-[var(--text-muted)]">
-            換算成{{ baseLabel }}的估算值
-          </p>
-        </div>
+        <UiSectionHeader as="h3" title="每人這趟花費" :description="`換算成${baseLabel}的估算值`" />
 
         <!-- 全隊合計。共同 + 個人 = 這趟總支出 -->
-        <div class="card p-4">
-          <div class="flex items-baseline justify-between gap-3">
-            <p class="text-xs text-[var(--text-muted)]">這趟總支出(全員)</p>
-            <UiMoney :minor="grandTotals.total" :currency="baseCurrency" size="lg" />
+        <div class="rounded-2xl border bg-card p-4">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <p class="text-xs text-muted-foreground">這趟總支出(全員)</p>
+            <UiMoney :minor="grandTotals.total" :currency="baseCurrency" size="lg" class="ml-auto" />
           </div>
-          <div class="hairline mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 pt-3">
-            <div class="flex items-baseline justify-between gap-2">
-              <span class="text-xs text-[var(--text-muted)]">共同花費</span>
-              <UiMoney :minor="grandTotals.shared" :currency="baseCurrency" size="sm" />
-            </div>
-            <div class="flex items-baseline justify-between gap-2">
-              <span class="text-xs text-[var(--text-muted)]">個人花費</span>
-              <UiMoney :minor="grandTotals.personal" :currency="baseCurrency" size="sm" />
-            </div>
+          <div class="mt-3 grid gap-x-6 border-t pt-2 sm:grid-cols-2">
+            <UiStatRow label="共同花費">
+              <UiMoney :minor="grandTotals.shared" :currency="baseCurrency" />
+            </UiStatRow>
+            <UiStatRow label="個人花費">
+              <UiMoney :minor="grandTotals.personal" :currency="baseCurrency" />
+            </UiStatRow>
           </div>
         </div>
 
-        <p
-          v-if="grandTotals.unconverted > 0"
-          class="flex items-start gap-2 text-xs leading-relaxed"
-          style="color: var(--warn)"
-        >
-          <Icon name="lucide:triangle-alert" size="14" class="mt-px shrink-0" />
-          <span>
-            有 <span class="tnum">{{ grandTotals.unconverted }}</span> 筆沒有匯率無法換算,
-            沒有計入下面的{{ baseLabel }}合計。上面各幣別的結算金額不受影響。
-          </span>
-        </p>
+        <UiNotice v-if="grandTotals.unconverted > 0" variant="inline" tone="warn">
+          有 <span class="tnum">{{ grandTotals.unconverted }}</span> 筆沒有匯率無法換算,
+          沒有計入下面的{{ baseLabel }}合計。上面各幣別的結算金額不受影響。
+        </UiNotice>
 
-        <div class="card overflow-hidden">
+        <div class="overflow-hidden rounded-2xl border bg-card">
           <!-- md 以上是表格,欄名放這裡;手機每個數字自己帶標籤 -->
-          <div class="row-head hidden md:grid md:grid-cols-[minmax(0,1fr)_repeat(3,6rem)] md:items-center md:gap-3 md:px-4 md:py-2.5">
-            <span class="text-xs font-semibold">成員</span>
-            <span class="text-right text-xs font-semibold text-[var(--text-muted)]">共同分攤</span>
-            <span class="text-right text-xs font-semibold text-[var(--text-muted)]">個人花費</span>
-            <span class="text-right text-xs font-semibold">我合計</span>
+          <div class="hidden border-b bg-muted text-xs font-semibold md:grid md:grid-cols-[minmax(0,1fr)_repeat(3,6rem)] md:items-center md:gap-3 md:px-4 md:py-2.5">
+            <span>成員</span>
+            <span class="text-right text-muted-foreground">共同分攤</span>
+            <span class="text-right text-muted-foreground">個人花費</span>
+            <span class="text-right">我合計</span>
           </div>
 
-          <div class="divided">
+          <div class="divide-y">
             <div
               v-for="r in memberTotals"
               :key="r.id"
               class="px-4 py-3 md:grid md:grid-cols-[minmax(0,1fr)_repeat(3,6rem)] md:items-center md:gap-3"
             >
               <div class="flex min-w-0 items-center gap-3">
-                <span class="avatar">{{ [...(r.name.trim() || '?')][0] }}</span>
+                <UiPersonAvatar :name="r.name" :pot="r.id === potId" />
                 <div class="min-w-0">
                   <p class="truncate text-sm leading-tight font-medium">{{ r.name }}</p>
-                  <p
-                    v-if="r.unconverted > 0"
-                    class="mt-0.5 flex items-center gap-1 text-[0.6875rem] leading-none"
-                    style="color: var(--warn)"
-                  >
-                    <Icon name="lucide:triangle-alert" size="11" />
+                  <p v-if="r.unconverted > 0" class="mt-1 flex items-center gap-1 text-[0.6875rem] leading-none text-warn">
+                    <Icon name="lucide:triangle-alert" size="11" aria-hidden="true" />
                     <span><span class="tnum">{{ r.unconverted }}</span> 筆無匯率未計入</span>
                   </p>
                 </div>
@@ -1053,24 +1076,19 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
               -->
               <div class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 md:mt-0 md:contents">
                 <div class="md:text-right">
-                  <p class="text-[0.6875rem] leading-none text-[var(--text-muted)] md:hidden">共同分攤</p>
-                  <p class="mt-1 text-[var(--text-muted)] md:mt-0">
+                  <p class="text-[0.6875rem] leading-none text-muted-foreground md:hidden">共同分攤</p>
+                  <p class="mt-1 text-muted-foreground md:mt-0">
                     <UiMoney :minor="r.sharedOwedBase" :currency="baseCurrency" />
                   </p>
                 </div>
                 <div class="md:text-right">
-                  <p class="text-[0.6875rem] leading-none text-[var(--text-muted)] md:hidden">個人花費</p>
-                  <p class="mt-1 text-[var(--text-muted)] md:mt-0">
+                  <p class="text-[0.6875rem] leading-none text-muted-foreground md:hidden">個人花費</p>
+                  <p class="mt-1 text-muted-foreground md:mt-0">
                     <UiMoney :minor="r.personalBase" :currency="baseCurrency" />
                   </p>
                 </div>
-                <!-- 邊框用 Tailwind 而非 scoped class:scoped 選擇器的 specificity 較高,
-                     md:border-t-0 會蓋不掉 -->
-                <div
-                  class="col-span-2 flex items-baseline justify-between gap-2 border-t border-[var(--border)] pt-2
-                         md:col-span-1 md:block md:border-t-0 md:pt-0 md:text-right"
-                >
-                  <p class="text-[0.6875rem] text-[var(--text-muted)] md:hidden">我合計</p>
+                <div class="col-span-2 flex items-baseline justify-between gap-2 border-t pt-2 md:col-span-1 md:block md:border-t-0 md:pt-0 md:text-right">
+                  <p class="text-[0.6875rem] text-muted-foreground md:hidden">我合計</p>
                   <UiMoney :minor="r.totalBase" :currency="baseCurrency" />
                 </div>
               </div>
@@ -1078,19 +1096,16 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
           </div>
         </div>
 
-        <p class="px-1 text-xs leading-relaxed text-[var(--text-muted)]">
+        <p class="px-1 text-xs leading-relaxed text-muted-foreground">
           「我合計」= 共同花費裡我該分攤的 + 我自己的個人花費。這是換算成{{ baseLabel }}後的估算,
           不是任何一個幣別的結算金額。
         </p>
       </section>
 
       <!-- ───────── 這些數字怎麼來的(必須顯示) ───────── -->
-      <section class="card p-4">
-        <h3 class="flex items-center gap-2 text-sm font-semibold">
-          <Icon name="lucide:info" size="16" class="shrink-0 text-[var(--text-muted)]" />
-          關於這些數字
-        </h3>
-        <ul class="mt-2.5 space-y-2 text-xs leading-relaxed text-[var(--text-muted)]">
+      <section class="rounded-2xl border bg-card p-4">
+        <UiSectionHeader as="h3" icon="lucide:info" title="關於這些數字" />
+        <ul class="mt-2.5 space-y-2 text-xs leading-relaxed text-muted-foreground">
           <li>{{ balance.disclaimer }}</li>
           <li>
             轉帳建議是把彼此的債務抵銷後的簡化結果,不保證是筆數最少的組合;
@@ -1101,7 +1116,7 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
             每人淨額 = 他自己先墊掉的 − 他該分攤的 − 他已經收到的還款。
           </li>
           <li v-if="potId">
-            <strong class="font-medium text-[var(--text)]">{{ potName }}完全不進這頁的算術</strong> ——
+            <strong class="font-medium text-foreground">{{ potName }}完全不進這頁的算術</strong> ——
             用{{ potName }}付的錢在記帳當下就從信封扣掉了,不追究是誰用的,
             所以它一毛人對人的債都不產生;投入 / 退還也只是把現金搬進搬出信封,
             不是還款。
@@ -1110,8 +1125,8 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
             {{ potName }}而變多或變少。{{ potName }}還剩多少是另一本帳,在「總覽」。
           </li>
           <li>
-            結算的<strong class="font-medium text-[var(--text)]">明細</strong>只列還沒列入任何結算的那幾筆,
-            但<strong class="font-medium text-[var(--text)]">金額</strong>一律是把整趟到現在的共同花費<template
+            結算的<strong class="font-medium text-foreground">明細</strong>只列還沒列入任何結算的那幾筆,
+            但<strong class="font-medium text-foreground">金額</strong>一律是把整趟到現在的共同花費<template
               v-if="potId"
             >(含{{ potName }}付掉的)</template>一起算出來的。
             只算未結的那一小段會重複要錢,所以刻意不那樣算。
@@ -1121,11 +1136,22 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
             債務是由那一輪的轉帳整體清掉的,不是一筆一筆對消。
           </li>
         </ul>
-        <p class="attribution mt-3 pt-3 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+        <p class="mt-3 border-t pt-3 text-[0.6875rem] leading-relaxed text-muted-foreground">
           {{ balance.rate_attribution }}
         </p>
       </section>
     </template>
+
+    <!-- 和歷史一樣放在 balance 的 v-if 之外:算不出淨額時還是要能取消按錯的還款 -->
+    <SettleRepaymentList
+      :settlements="repayments"
+      :names="memberMap"
+      :error="repaymentsError"
+      :retrying="refreshing"
+      :disabled="busy"
+      @cancel="askCancel"
+      @retry="reload"
+    />
 
     <!--
       ───────── 結算歷史 ─────────
@@ -1133,33 +1159,26 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
       不該被今天算不出淨額(網路 / 匯率)擋住。
     -->
     <section class="space-y-3" aria-label="結算歷史">
-      <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 class="text-lg font-semibold">結算歷史</h3>
-        <p v-if="rounds.length" class="text-xs text-[var(--text-muted)]">
-          共 <span class="tnum font-medium text-[var(--text)]">{{ rounds.length }}</span> 次
-        </p>
-      </div>
+      <UiSectionHeader as="h3" title="結算歷史" :count="rounds.length ? `${rounds.length} 次` : undefined" />
 
       <UiLoadingBlock v-if="roundsFirstLoad" :rows="2" label="正在載入結算歷史" />
 
-      <div
-        v-else-if="roundsError && !rounds.length"
-        class="card p-4 text-center"
-        style="border-color: color-mix(in oklab, var(--debit) 35%, var(--border))"
-      >
-        <p class="text-sm leading-relaxed" style="color: var(--debit)">{{ roundsError }}</p>
-        <UiAppButton
-          class="mt-3"
-          variant="ghost"
-          icon="lucide:rotate-cw"
-          :loading="refreshing"
-          @click="reload"
-        >
-          再試一次
-        </UiAppButton>
-      </div>
+      <UiNotice v-else-if="roundsError && !rounds.length" tone="debit">
+        {{ roundsError }}
+        <template #action>
+          <UiAppButton
+            size="sm"
+            variant="outline"
+            icon="lucide:rotate-cw"
+            :loading="refreshing"
+            @click="reload"
+          >
+            再試一次
+          </UiAppButton>
+        </template>
+      </UiNotice>
 
-      <div v-else-if="!rounds.length" class="card">
+      <div v-else-if="!rounds.length" class="rounded-2xl border bg-card">
         <UiEmptyState
           dense
           icon="lucide:history"
@@ -1169,7 +1188,7 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
       </div>
 
       <template v-else>
-        <p class="px-1 text-xs leading-relaxed text-[var(--text-muted)]">
+        <p class="px-1 text-xs leading-relaxed text-muted-foreground">
           點開任一次就看得到當時列入的明細、記下的轉帳與淨額快照 ——
           幾個月後有人問「這筆錢是什麼」也答得出來。
         </p>
@@ -1190,63 +1209,73 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
             @revert="askRevert(r)"
           />
         </div>
-        <p
-          v-if="roundsError"
-          class="flex items-start gap-2 px-1 text-xs leading-relaxed"
-          style="color: var(--warn)"
-        >
-          <Icon name="lucide:triangle-alert" size="14" class="mt-px shrink-0" />
-          <span>重新載入歷史失敗({{ roundsError }})。上面是上一次拿到的清單。</span>
-        </p>
+        <UiNotice v-if="roundsError" variant="inline" tone="warn" class="px-1">
+          重新載入歷史失敗({{ roundsError }})。上面是上一次拿到的清單。
+        </UiNotice>
       </template>
     </section>
 
     <!-- ───────── 標記已還款的確認 ───────── -->
-    <UiAppSheet
+    <UiConfirmSheet
       v-model:open="confirmOpen"
       title="標記已還款?"
-      :dismissible="!posting"
+      confirm-label="確認已還款"
+      confirm-icon="lucide:check"
+      :loading="posting"
+      :error="postError"
       @close="postError = null"
+      @confirm="confirmSettle"
     >
-      <div v-if="pending">
-        <div class="flex items-center justify-between gap-3 rounded-xl px-3.5 py-3" style="background: var(--bg-sunken)">
-          <p class="min-w-0 text-sm">
+      <template v-if="pending">
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-muted px-3.5 py-3 text-foreground">
+          <p class="min-w-0 break-words">
             <span class="font-medium">{{ pending.fromName }}</span>
-            <Icon name="lucide:arrow-right" size="14" class="mx-1.5 inline align-[-0.1em] text-[var(--text-muted)]" />
+            <Icon name="lucide:arrow-right" size="14" class="mx-1.5 inline align-[-0.1em] text-muted-foreground" />
             <span class="font-medium">{{ pending.toName }}</span>
           </p>
           <UiMoney
             :minor="pending.amountMinor"
             :currency="pending.currency"
             with-label
-            class="shrink-0"
+            class="ml-auto shrink-0"
           />
         </div>
 
-        <p class="mt-3.5 text-sm leading-relaxed text-[var(--text-muted)]">
+        <p>
           這會記下一筆還款,結算金額會立刻重算。請先確認錢真的已經給出去了 ——
-          記錄後沒辦法在畫面上刪掉。
+          按錯了可以在這頁的「已還款紀錄」取消。
         </p>
-
-        <p
-          v-if="postError"
-          class="mt-3.5 flex items-start gap-2 text-sm leading-relaxed"
-          style="color: var(--debit)"
-        >
-          <Icon name="lucide:triangle-alert" size="15" class="mt-0.5 shrink-0" />
-          <span>{{ postError }}</span>
-        </p>
-      </div>
-
-      <template #footer>
-        <UiAppButton variant="ghost" block :disabled="posting" @click="confirmOpen = false">
-          取消
-        </UiAppButton>
-        <UiAppButton block icon="lucide:check" :loading="posting" @click="confirmSettle">
-          確認已還款
-        </UiAppButton>
       </template>
-    </UiAppSheet>
+    </UiConfirmSheet>
+
+    <!-- ───────── 取消還款的確認 ───────── -->
+    <UiConfirmSheet
+      v-model:open="cancelOpen"
+      title="刪除這筆還款紀錄?"
+      confirm-label="刪除紀錄"
+      destructive
+      :loading="cancelling"
+      :error="cancelError"
+      @close="cancelError = null"
+      @confirm="confirmCancel"
+    >
+      <template v-if="cancelTarget">
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-muted px-3.5 py-3 text-foreground">
+          <p class="min-w-0 break-words">
+            <span class="font-medium">{{ memberName(cancelTarget.from_member) }}</span>
+            <Icon name="lucide:arrow-right" size="14" class="mx-1.5 inline align-[-0.1em] text-muted-foreground" />
+            <span class="font-medium">{{ memberName(cancelTarget.to_member) }}</span>
+          </p>
+          <UiMoney
+            :minor="cancelTarget.amount_minor"
+            :currency="cancelTarget.currency"
+            with-label
+            class="ml-auto shrink-0"
+          />
+        </div>
+        <p>這筆還款紀錄會刪掉,結算金額立刻重算,這筆欠款會重新出現。</p>
+      </template>
+    </UiConfirmSheet>
 
     <!--
       ───────── 結算這一輪的確認 ─────────
@@ -1254,21 +1283,25 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
       所以這裡必須把它講到不可能誤解 —— 兩階段的設計會讓同一筆債
       同時出現在回合裡和「標記已還款」旁邊,點兩次就在 1,500 的債上記下 3,000。
     -->
-    <UiAppSheet
+    <UiConfirmSheet
       v-model:open="closeOpen"
       size="lg"
       :title="closeTarget ? `結算【${closeCurrencyLabel}】第 ${closeTarget.seq} 次?` : '結算這一輪?'"
-      :dismissible="!closing"
+      confirm-label="確認已付款並結算"
+      confirm-icon="lucide:stamp"
+      :loading="closing"
+      :error="closeError"
       @close="closeError = null"
+      @confirm="confirmClose"
     >
-      <div v-if="closeTarget">
+      <template v-if="closeTarget">
         <!--
           最重要的一句話放最上面,不要藏在說明的第三行。
+          用警示框而不是灰字:「按下去等於錢已經付了」是這個動作唯一不可逆的部分。
           ⚠️ 沒有轉帳的時候必須換一套說法 —— 「宣告 0 筆轉帳已經付了」
           既是廢話又會讓人以為自己漏看了什麼(實測踩到)。
         -->
-        <p class="declare">
-          <Icon name="lucide:circle-alert" size="16" class="mt-px shrink-0" style="color: var(--warn)" />
+        <UiNotice tone="warn">
           <span v-if="closeRecorded.length">
             按下確認等於宣告下面
             <span class="tnum font-semibold">{{ closeRecorded.length }}</span> 筆轉帳
@@ -1282,11 +1315,11 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
             算下來沒有人需要付錢給別人,所以按下確認<strong class="font-semibold">不會</strong>宣告任何人付了錢,
             只是把下面那些明細標記成已列入這一輪。
           </span>
-        </p>
+        </UiNotice>
 
         <!-- 會被寫進帳的那些 -->
-        <section v-if="closeRecorded.length" class="mt-4">
-          <h4 class="sheet-title">會記下這些轉帳</h4>
+        <section v-if="closeRecorded.length" class="pt-1 text-foreground">
+          <UiSectionHeader as="h4" size="xs" title="會記下這些轉帳" class="mb-2" />
           <SettleRoundTransferList
             :transfers="closeRecorded"
             :currency="closeTarget.currency"
@@ -1296,13 +1329,13 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
           />
         </section>
 
-        <ul class="mt-4 space-y-2 text-sm leading-relaxed text-[var(--text-muted)]">
-          <li class="flex items-start gap-2">
+        <ul class="space-y-2 pt-1">
+          <li v-if="closeTarget.item_count" class="flex items-start gap-2">
             <Icon name="lucide:stamp" size="15" class="mt-0.5 shrink-0" />
             <span>
               <span class="tnum">{{ closeTarget.item_count }}</span> 筆明細會被標記成
               「已列入第 <span class="tnum">{{ closeTarget.seq }}</span> 次結算」。
-              下次結算就從還沒標記的那些開始 —— 那是<strong class="font-medium text-[var(--text)]">顯示用的標記</strong>,
+              下次結算就從還沒標記的那些開始 —— 那是<strong class="font-medium text-foreground">顯示用的標記</strong>,
               不是「這一筆已結清」。
             </span>
           </li>
@@ -1310,10 +1343,10 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
             <Icon name="lucide:coins" size="15" class="mt-0.5 shrink-0" />
             <span>
               轉帳合計
-              <span class="tnum font-medium text-[var(--text)]">
+              <span class="tnum font-medium text-foreground">
                 {{ formatMoney(closeRecordedTotal, closeTarget.currency) }}
               </span>。
-              金額是把整趟到現在的帳一起抵銷後的結果,不是上面那幾筆明細的加總。
+              金額是把整趟到現在的帳一起抵銷後的結果,不是某幾筆明細的加總。
             </span>
           </li>
           <!--
@@ -1323,55 +1356,41 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
           -->
           <li class="flex items-start gap-2">
             <Icon name="lucide:undo-2" size="15" class="mt-0.5 shrink-0" />
-            <span>按錯了可以在「結算歷史」撤銷,轉帳會刪掉、明細會回到還沒結算。</span>
+            <span>按錯了可以在「結算歷史」撤銷,這一輪記下的轉帳會刪掉<template
+              v-if="closeTarget.item_count"
+            >、明細會回到還沒結算</template>。</span>
           </li>
         </ul>
 
-        <div class="mt-4">
-          <UiAppField
-            v-model="closeLabel"
-            label="這次結算的標記(選填)"
-            placeholder="例:第一晚對帳"
-            hint="會顯示在結算歷史上,之後比較好認是哪一次。"
-            :disabled="closing"
-          />
-        </div>
-
-        <p
-          v-if="closeError"
-          class="mt-3.5 flex items-start gap-2 text-sm leading-relaxed"
-          style="color: var(--debit)"
-        >
-          <Icon name="lucide:triangle-alert" size="15" class="mt-0.5 shrink-0" />
-          <span>{{ closeError }}</span>
-        </p>
-      </div>
-
-      <template #footer>
-        <UiAppButton variant="ghost" block :disabled="closing" @click="closeOpen = false">
-          取消
-        </UiAppButton>
-        <UiAppButton block icon="lucide:stamp" :loading="closing" @click="confirmClose">
-          確認已付款並結算
-        </UiAppButton>
+        <UiAppField
+          v-model="closeLabel"
+          class="text-foreground"
+          label="這次結算的標記(選填)"
+          placeholder="例:第一晚對帳"
+          hint="會顯示在結算歷史上,之後比較好認是哪一次。"
+          :disabled="closing"
+        />
       </template>
-    </UiAppSheet>
+    </UiConfirmSheet>
 
     <!-- ───────── 撤銷結算的確認 ───────── -->
-    <UiAppSheet
+    <UiConfirmSheet
       v-model:open="revertOpen"
-      size="sm"
       :title="revertTarget ? `撤銷第 ${revertTarget.seq} 次結算?` : '撤銷這次結算?'"
-      :dismissible="!reverting"
+      confirm-label="撤銷這次結算"
+      confirm-icon="lucide:undo-2"
+      :loading="reverting"
+      :error="revertError"
       @close="revertError = null"
+      @confirm="confirmRevert"
     >
-      <div v-if="revertTarget">
-        <div class="rounded-xl px-3.5 py-3" style="background: var(--bg-sunken)">
-          <p class="text-sm font-medium">
+      <template v-if="revertTarget">
+        <div class="rounded-xl bg-muted px-3.5 py-3">
+          <p class="font-medium text-foreground">
             【{{ CURRENCY_LABEL[revertTarget.currency] ?? revertTarget.currency }}】第
             <span class="tnum">{{ revertTarget.seq }}</span> 次結算
           </p>
-          <p class="mt-1 text-xs text-[var(--text-muted)]">
+          <p class="mt-1 text-xs">
             <span class="tnum">{{ revertTarget.item_count }}</span> 筆明細
             · <span class="tnum">{{ revertTarget.transfer_count }}</span> 筆轉帳<template
               v-if="revertTarget.transfer_count"
@@ -1383,23 +1402,23 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
           </p>
         </div>
 
-        <ul class="mt-3.5 space-y-2 text-sm leading-relaxed text-[var(--text-muted)]">
+        <ul class="space-y-2">
           <li class="flex items-start gap-2">
             <Icon name="lucide:trash-2" size="15" class="mt-0.5 shrink-0" />
             <!-- 沒有轉帳的回合(只蓋章)不要寫「0 筆會被刪除」,那句話沒有意義 -->
             <span v-if="revertTarget.transfer_count">
               這一輪記下的 <span class="tnum">{{ revertTarget.transfer_count }}</span> 筆轉帳會被
-              <strong class="font-medium text-[var(--text)]">刪除</strong>,結算金額立刻重算。
+              <strong class="font-medium text-foreground">刪除</strong>,結算金額立刻重算。
             </span>
             <span v-else>
               這一輪沒有記下任何轉帳(當時算下來沒有人要付錢),所以沒有款項會被刪除。
             </span>
           </li>
-          <li class="flex items-start gap-2">
+          <li v-if="revertTarget.item_count" class="flex items-start gap-2">
             <Icon name="lucide:rotate-ccw" size="15" class="mt-0.5 shrink-0" />
             <span>
               <span class="tnum">{{ revertTarget.item_count }}</span> 筆明細會回到
-              <strong class="font-medium text-[var(--text)]">還沒結算</strong>,
+              <strong class="font-medium text-foreground">還沒結算</strong>,
               下次結算又會出現在「本次要結算」裡。
             </span>
           </li>
@@ -1407,144 +1426,16 @@ onBeforeUnmount(() => clearTimeout(flashTimer));
             <Icon name="lucide:shield-check" size="15" class="mt-0.5 shrink-0" />
             <span>
               你自己按「標記已還款」記的還款、以及投入 / 退還{{ potName }}的紀錄
-              <strong class="font-medium text-[var(--text)]">不會</strong>被動到 ——
+              <strong class="font-medium text-foreground">不會</strong>被動到 ——
               那些是真的發生過的付款。
             </span>
           </li>
         </ul>
 
-        <p class="mt-3.5 text-xs leading-relaxed text-[var(--text-muted)]">
+        <p class="text-xs">
           這一列會留在歷史裡並標成「已撤銷」,帳上看得出這裡曾經結算過又撤銷。
         </p>
-
-        <p
-          v-if="revertError"
-          class="mt-3.5 flex items-start gap-2 text-sm leading-relaxed"
-          style="color: var(--debit)"
-        >
-          <Icon name="lucide:triangle-alert" size="15" class="mt-0.5 shrink-0" />
-          <span>{{ revertError }}</span>
-        </p>
-      </div>
-
-      <template #footer>
-        <UiAppButton variant="ghost" block :disabled="reverting" @click="revertOpen = false">
-          取消
-        </UiAppButton>
-        <UiAppButton block icon="lucide:undo-2" :loading="reverting" @click="confirmRevert">
-          撤銷這次結算
-        </UiAppButton>
       </template>
-    </UiAppSheet>
+    </UiConfirmSheet>
   </div>
 </template>
-
-<style scoped>
-/* 顏色一律走 main.css 的變數,深色模式自動跟著換,不寫死 hex、不用 dark: 前綴 */
-
-/* 卡片內的列表分隔線。子元件的 root 也會帶上這個 scope id,所以對 <Settle*> 一樣有效 */
-.divided > * + * {
-  border-top: 1px solid var(--border);
-}
-
-/* 卡片內的欄名列 / 小標題列 */
-.row-head {
-  background: var(--bg-sunken);
-  border-bottom: 1px solid var(--border);
-}
-
-/* 公費現況那一行。底色刻意和下面的淨額列不同 ——
-   它是另一本帳的現況,不是某個人的應收 / 應付,
-   和下面那排數字沒有任何加總關係。 */
-.pot-line {
-  padding: 0.75rem 1rem;
-  background: color-mix(in oklab, var(--brand) 6%, transparent);
-  border-bottom: 1px solid var(--border);
-}
-
-.attribution,
-.hairline {
-  border-top: 1px solid var(--border);
-}
-
-/* 結算確認面板最上面那句宣告。用警示框而不是灰字 ——
-   「按下去等於錢已經付了」是這個動作唯一不可逆的部分,不能長得像註腳。 */
-.declare {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  border-radius: 0.75rem;
-  font-size: 0.875rem;
-  line-height: 1.7;
-  background: color-mix(in oklab, var(--warn) 12%, transparent);
-  border: 1px solid color-mix(in oklab, var(--warn) 34%, var(--border));
-  color: var(--text);
-}
-
-.sheet-title {
-  margin-bottom: 0.5rem;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-muted);
-}
-
-.settled-badge,
-.open-badge {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  border-radius: 1rem;
-}
-.settled-badge {
-  width: 3rem;
-  height: 3rem;
-  margin: 0 auto 0.75rem;
-  background: color-mix(in oklab, var(--credit) 14%, transparent);
-  color: var(--credit);
-}
-.open-badge {
-  width: 2.5rem;
-  height: 2.5rem;
-  background: color-mix(in oklab, var(--brand) 14%, transparent);
-  color: var(--brand);
-}
-
-/* 每人花費那張表的頭像 */
-.avatar {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--brand) 12%, transparent);
-  color: var(--brand);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1;
-}
-
-/* 成功提示滑入 */
-.flash-enter-active,
-.flash-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-.flash-enter-from,
-.flash-leave-to {
-  opacity: 0;
-  transform: translateY(-0.375rem);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .flash-enter-active,
-  .flash-leave-active {
-    transition-duration: 0.01ms;
-  }
-  .flash-enter-from,
-  .flash-leave-to {
-    transform: none;
-  }
-}
-</style>

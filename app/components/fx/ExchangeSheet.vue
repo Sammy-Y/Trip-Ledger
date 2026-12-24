@@ -33,6 +33,7 @@ import {
   CURRENCY_LABEL, EXPONENT, exchangeCostMinor, exchangeRate,
   formatMoney, formatRate, fromMinor, toMinor,
 } from '~~/shared/money';
+import { todayLocal } from '~/lib/date';
 
 const props = withDefaults(defineProps<{
   tripId: string;
@@ -54,6 +55,10 @@ const emit = defineEmits<{
 }>();
 
 const api = useApi();
+
+// 記帳情境用 trip.id 當 key,而 props.tripId 是網址那一段(可能是 share_token)
+const { trip } = useTrip(() => props.tripId);
+const { defaults: entryDefaults } = useEntryDefaults(() => trip.value?.id);
 
 /**
  * 支援的幣別。和 overview.vue 用同一份清單 ——
@@ -86,10 +91,6 @@ function stepFor(cur: string): string {
   return (EXPONENT[cur] ?? 2) === 0 ? '1' : '0.01';
 }
 
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 /**
  * 重設表單。編輯時把那一列的值帶進來。
  *
@@ -112,8 +113,10 @@ function reset() {
     note.value = src.note ?? '';
     return;
   }
-  // 新增:只有一個人的時候直接選好他 —— 多數旅程就是自己一個人在記
-  memberId.value = props.people.length === 1 ? props.people[0]!.id : '';
+  // 新增:只有一個人的時候直接選好他 —— 多數旅程就是自己一個人在記。
+  // 多人時帶這台手機上次記帳的付款人;他已經不在名單裡就留白。
+  const lastPayer = props.people.find(m => m.id === entryDefaults.value.payerId);
+  memberId.value = props.people.length === 1 ? props.people[0]!.id : (lastPayer?.id ?? '');
   costCurrency.value = props.baseCurrency;
   // 換到的預設成「不是本位幣的那一個」。在台灣換日幣是這個功能的主場景,
   // 而 currency === cost_currency 是寫不進去的(server 端與資料庫都擋)。
@@ -122,7 +125,7 @@ function reset() {
   rateInput.value = null;
   costInput.value = null;
   driver.value = 'rate';
-  exchangedAt.value = today();
+  exchangedAt.value = todayLocal();
   note.value = '';
 }
 
@@ -281,14 +284,14 @@ async function submit() {
     :dismissible="!saving"
   >
     <div class="space-y-4">
-      <p class="text-sm leading-relaxed" style="color: var(--text-muted)">
+      <p class="text-sm leading-relaxed text-muted-foreground">
         <template v-if="isEdit">
           金額、日期、備註可以改。要換人或換幣別的話請刪掉重記 ——
           這張紀錄不影響任何結算,刪掉是安全的。
         </template>
         <template v-else>
           出發前在台灣換的、當地 ATM 提的都算。
-          <strong style="color: var(--text)">匯率和付出金額填一個就好</strong>,另一個會自動算出來。
+          <strong class="text-foreground">匯率和付出金額填一個就好</strong>,另一個會自動算出來。
         </template>
       </p>
 
@@ -363,18 +366,13 @@ async function submit() {
         和它們算出來的匯率 —— 使用者填 0.21、這裡顯示 NT$1,050,
         兩個數字都對得上他銀行帳戶扣掉的金額他才敢按下去。
       -->
-      <div
-        v-if="amountMinor > 0 && costMinor > 0"
-        class="rounded-xl px-3 py-2.5"
-        style="background: var(--bg-sunken)"
-      >
-        <div class="flex items-baseline justify-between gap-3">
-          <span class="text-xs" style="color: var(--text-muted)">會記下來的</span>
-          <span class="tnum text-sm font-semibold">
+      <div v-if="amountMinor > 0 && costMinor > 0" class="rounded-xl bg-muted px-3 py-2.5">
+        <UiStatRow layout="stack" label="會記下來的">
+          <span class="text-lg font-semibold break-words whitespace-normal">
             {{ formatMoney(costMinor, costCurrency) }} → {{ formatMoney(amountMinor, currency) }}
           </span>
-        </div>
-        <p class="mt-1 text-[0.6875rem]" style="color: var(--text-muted)">
+        </UiStatRow>
+        <p class="mt-1 text-xs text-muted-foreground">
           有效匯率 <span class="tnum">{{ formatRate(effectiveRate) }}</span>
           （1 {{ currency }} = {{ formatRate(effectiveRate) }} {{ costCurrency }}）
         </p>
@@ -385,16 +383,9 @@ async function submit() {
         <UiAppField v-model="note" label="備註" placeholder="例:機場台銀" />
       </div>
 
-      <div v-if="problems.length" class="card p-3 text-sm" role="alert" style="border-color: var(--warn)">
-        <div v-for="p in problems" :key="p" class="flex items-start gap-2" style="color: var(--warn)">
-          <Icon name="lucide:alert-circle" class="mt-0.5 shrink-0" />
-          <span class="leading-relaxed">{{ p }}</span>
-        </div>
-      </div>
+      <UiNotice v-if="problems.length" tone="warn" :items="problems" alert />
 
-      <p v-if="errorMessage" class="text-sm leading-relaxed" role="alert" style="color: var(--debit)">
-        {{ errorMessage }}
-      </p>
+      <UiNotice v-if="errorMessage" tone="debit">{{ errorMessage }}</UiNotice>
     </div>
 
     <template #footer>

@@ -34,15 +34,6 @@ const emit = defineEmits<{
   settle: [];
 }>();
 
-/** 頭像用名字的第一個字(中文名很短,第一個字最好認) */
-function initial(name: string): string {
-  const trimmed = name.trim();
-  return trimmed ? [...trimmed][0]! : '?';
-}
-
-const fromInitial = computed(() => initial(props.fromName));
-const toInitial = computed(() => initial(props.toName));
-
 /** 給讀螢幕的人一句完整的話,而不是散落的三個欄位 */
 const summary = computed(
   () => `${props.fromName} 要給 ${props.toName} ${formatMoney(props.amountMinor, props.currency)}`,
@@ -50,38 +41,38 @@ const summary = computed(
 </script>
 
 <template>
-  <article class="card flex flex-col p-4" :aria-label="summary">
+  <article class="flex flex-col rounded-2xl border bg-card p-4" :aria-label="summary">
     <!-- 誰給誰。付款方紅(應付)、收款方綠(應收),和下面每人淨額的顏色語意一致 -->
     <div class="flex items-center gap-2">
       <div class="flex min-w-0 flex-1 items-center gap-2.5">
-        <span class="avatar avatar-debit">{{ fromInitial }}</span>
+        <UiPersonAvatar :name="fromName" tone="debit" />
         <div class="min-w-0">
           <p class="truncate text-sm leading-tight font-medium">{{ fromName }}</p>
-          <p class="mt-0.5 text-[0.6875rem] leading-none text-[var(--text-muted)]">付款</p>
+          <p class="mt-1 text-xs leading-none text-muted-foreground">付款</p>
         </div>
       </div>
 
-      <span class="arrow" aria-hidden="true">
-        <Icon name="lucide:arrow-right" size="15" />
-      </span>
+      <Icon name="lucide:arrow-right" size="16" class="shrink-0 text-muted-foreground" aria-hidden="true" />
 
       <div class="flex min-w-0 flex-1 items-center justify-end gap-2.5">
         <div class="min-w-0 text-right">
           <p class="truncate text-sm leading-tight font-medium">{{ toName }}</p>
-          <p class="mt-0.5 text-[0.6875rem] leading-none text-[var(--text-muted)]">收款</p>
+          <p class="mt-1 text-xs leading-none text-muted-foreground">收款</p>
         </div>
-        <span class="avatar avatar-credit">{{ toInitial }}</span>
+        <UiPersonAvatar :name="toName" tone="credit" />
       </div>
     </div>
 
     <!-- 金額。右對齊 + .tnum(UiMoney 內建),卡片並排時數字才不會跳動 -->
-    <div class="divider mt-3.5 flex items-baseline justify-between gap-3 pt-3.5">
-      <span class="text-xs text-[var(--text-muted)]">轉帳金額</span>
+    <div class="mt-3.5 flex items-baseline justify-between gap-3 border-t pt-3.5">
+      <span class="text-xs text-muted-foreground">轉帳金額</span>
       <UiMoney :minor="amountMinor" :currency="currency" size="lg" />
     </div>
 
+    <!-- 列表裡每張卡都有一顆,所以用 outline,不搶主要動作 -->
     <UiAppButton
       class="mt-3.5"
+      variant="outline"
       block
       icon="lucide:check"
       :loading="loading"
@@ -92,41 +83,3 @@ const summary = computed(
     </UiAppButton>
   </article>
 </template>
-
-<style scoped>
-/* 顏色全走 main.css 的變數,深色模式自動跟著換 */
-.avatar {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 999px;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1;
-}
-.avatar-debit {
-  background: color-mix(in oklab, var(--debit) 14%, transparent);
-  color: var(--debit);
-}
-.avatar-credit {
-  background: color-mix(in oklab, var(--credit) 14%, transparent);
-  color: var(--credit);
-}
-
-.arrow {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: 999px;
-  background: var(--bg-sunken);
-  color: var(--text-muted);
-}
-
-.divider {
-  border-top: 1px solid var(--border);
-}
-</style>
