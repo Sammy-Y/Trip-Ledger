@@ -197,11 +197,11 @@ onBeforeUnmount(() => clearTimeout(shareTimer));
     <header v-if="inTrip" class="sticky top-0 z-20 border-b bg-background/85 backdrop-blur-md md:hidden">
       <div class="flex min-h-14 items-center gap-3 px-4">
         <div class="min-w-0 flex-1">
-          <!-- 視覺上是一行小字,點擊範圍用 ::after 往外撐到 44px -->
+          <!-- 視覺上是一行小字,點擊範圍用 ::after 往上和左右撐。不往下:會蓋到旅程名稱,點名稱就離開旅程了 -->
           <NuxtLink
             to="/"
             class="relative inline-flex items-center gap-1 text-[0.625rem] leading-none text-muted-foreground
-                   after:absolute after:-inset-x-2 after:-top-3 after:-bottom-[1.375rem]"
+                   after:absolute after:-inset-x-2 after:-top-4 after:-bottom-0.5"
           >
             <Icon name="lucide:plane-takeoff" size="11" />
             <span>旅遊記帳</span>

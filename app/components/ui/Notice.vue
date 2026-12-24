@@ -12,12 +12,18 @@
  *     <template #action><UiAppButton size="sm" variant="outline">知道了</UiAppButton></template>
  *   </UiNotice>
  *
+ * variant="inline":不加框的「小圖示 + 一兩行小字」,用在卡片或列的裡面(框裡不再套框)。
+ *
+ *   <UiNotice variant="inline" tone="warn">金額和分帳加總對不上</UiNotice>
+ *
  * role="alert" 會打斷讀螢幕的人,所以只有 tone="debit" 或明確給 alert 時才加。
  */
 type Tone = 'debit' | 'warn' | 'credit' | 'neutral';
 
 const props = withDefaults(defineProps<{
   tone?: Tone;
+  /** box = 有框有底(預設);inline = 無框的小字行內提示 */
+  variant?: 'box' | 'inline';
   /** lucide 圖示名。不給就依 tone 決定;給 false 不顯示 */
   icon?: string | false;
   title?: string;
@@ -27,6 +33,7 @@ const props = withDefaults(defineProps<{
   alert?: boolean;
 }>(), {
   tone: 'neutral',
+  variant: 'box',
   icon: undefined,
   title: undefined,
   items: () => [],
@@ -38,6 +45,13 @@ const TONES = {
   debit: { variant: 'debit', icon: 'lucide:circle-alert' },
   warn: { variant: 'warn', icon: 'lucide:triangle-alert' },
   credit: { variant: 'credit', icon: 'lucide:circle-check' },
+} as const;
+
+const INLINE_CLASS = {
+  neutral: 'text-muted-foreground',
+  debit: 'text-debit',
+  warn: 'text-warn',
+  credit: 'text-credit',
 } as const;
 
 const iconName = computed(() => (
@@ -52,8 +66,30 @@ const bodyClass = computed(() => {
 </script>
 
 <template>
+  <div
+    v-if="variant === 'inline'"
+    :role="tone === 'debit' || alert ? 'alert' : undefined"
+    class="flex items-start gap-1.5 text-xs leading-relaxed"
+    :class="INLINE_CLASS[tone]"
+  >
+    <Icon v-if="iconName" :name="iconName" size="14" class="mt-0.5 shrink-0" aria-hidden="true" />
+    <div class="min-w-0 flex-1 break-words">
+      <p v-if="title" class="font-semibold">{{ title }}</p>
+      <slot />
+      <ul v-if="items.length" :class="{ 'list-disc pl-4': items.length > 1 }">
+        <li v-for="item in items" :key="item">
+          {{ item }}
+        </li>
+      </ul>
+      <div v-if="$slots.action" class="flex flex-wrap items-center gap-2 pt-1.5 text-foreground">
+        <slot name="action" />
+      </div>
+    </div>
+  </div>
+
   <!-- ScAlert 預設帶 role="alert",這裡明確覆蓋(undefined = 不加) -->
   <ScAlert
+    v-else
     :variant="TONES[tone].variant"
     :role="tone === 'debit' || alert ? 'alert' : undefined"
     class="flex items-start gap-2.5 px-3.5 py-3"

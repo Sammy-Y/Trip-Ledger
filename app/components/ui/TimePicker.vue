@@ -7,6 +7,7 @@
  * v-model 和原生 time input 一樣是 'HH:MM' 或 ''。永遠不送半套的值:
  *   - 先點「時」→ 分補 00
  *   - 先點「分」→ 只記在面板裡,點了時才一起送出
+ *   - 沒有「時」的時候「完成」不能按(按了會把選到的分無聲丟掉)
  *
  * 分鐘預設只列 5 的倍數(12 格,很快就點到),要 18:07 這種就打開「每一分鐘」。
  */
@@ -123,7 +124,7 @@ function onOpenAutoFocus(event: Event) {
 
 watch(everyMinute, () => nextTick(centerSelected));
 
-const ITEM_CLASS = 'tnum flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-base outline-none select-none data-[highlighted]:bg-accent focus-visible:ring-ring/50 focus-visible:ring-3 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground';
+const ITEM_CLASS = 'tnum flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-base outline-none select-none data-[state=unchecked]:hover:bg-accent focus-visible:ring-ring/50 focus-visible:ring-3 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground';
 const COLUMN_CLASS = 'relative flex h-55 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1';
 </script>
 
@@ -183,8 +184,8 @@ const COLUMN_CLASS = 'relative flex h-55 flex-col gap-0.5 overflow-y-auto oversc
             <UiAppButton v-if="clearable" variant="plain" class="flex-1" :disabled="!model" @click="clear">
               清除
             </UiAppButton>
-            <UiAppButton variant="ghost" class="flex-1" @click="open = false">
-              完成
+            <UiAppButton variant="ghost" class="flex-1" :disabled="!parsed" @click="open = false">
+              {{ !parsed && pendingMinute !== undefined ? '請選時' : '完成' }}
             </UiAppButton>
           </div>
         </div>

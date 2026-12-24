@@ -8,7 +8,7 @@
  *   <UiLoadingBlock v-if="pending" :rows="4" />
  *
  * variant:
- *   'list'  每列一張 .card(支出 / 預約 / 成員列表用)
+ *   'list'  每列一張卡片(支出 / 預約 / 成員列表用)
  *   'plain' 不包卡片,只有灰條(卡片內部的區塊用)
  */
 const props = withDefaults(defineProps<{
@@ -46,7 +46,7 @@ const BAR = 'rounded-full bg-muted motion-reduce:animate-none';
       v-for="item in items"
       :key="item.key"
       class="flex items-center gap-3"
-      :class="variant === 'list' ? 'card px-4 py-3.5' : 'py-1'"
+      :class="variant === 'list' ? 'rounded-2xl border bg-card px-4 py-3.5' : 'py-1'"
     >
       <div class="min-w-0 flex-1 space-y-2">
         <ScSkeleton class="h-3.5" :class="BAR" :style="{ width: item.width }" />

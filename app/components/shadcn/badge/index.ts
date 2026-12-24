@@ -16,6 +16,8 @@ export const badgeVariants = cva(
          "border-transparent bg-destructive text-destructive-foreground [a&]:hover:bg-destructive/90 focus-visible:ring-destructive/20",
         outline:
           "text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
+        // 筆數 / 分類 / 公費這類中性標籤。半透明底,疊在白或 bg-muted 上都看得到(secondary 在灰底上會消失)
+        neutral: "border-transparent bg-foreground/8 text-foreground",
         // 金錢語意:淡色底 + 同色文字。對比已算過(>= 4.5:1),不要改成更淡的文字。
         credit: "border-transparent bg-credit/10 text-credit",
         debit: "border-transparent bg-debit/10 text-debit",

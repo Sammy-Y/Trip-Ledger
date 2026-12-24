@@ -10,19 +10,23 @@
  *
  *   <UiAppButton icon="lucide:plus" @click="add">新增</UiAppButton>
  *   <UiAppButton variant="ghost" size="sm" :to="`/t/${id}/settle`">看結算</UiAppButton>
+ *
+ * 列內的小文字動作(改、全選、清除、收合)一律 variant="plain" size="sm",刪除用 plain-destructive;
+ * 只有圖示的列內動作(例如補差額)用 variant="outline" size="sm" + icon + aria-label。
  */
 import type { ButtonVariants } from '@/components/shadcn/button';
 import { cn } from '@/lib/utils';
 
 defineOptions({ inheritAttrs: false });
 
-type Variant = 'primary' | 'ghost' | 'outline' | 'secondary' | 'destructive' | 'link' | 'plain';
+type Variant = 'primary' | 'ghost' | 'outline' | 'secondary' | 'destructive' | 'link' | 'plain' | 'plain-destructive';
 type Size = 'sm' | 'md' | 'lg';
 
 const props = withDefaults(defineProps<{
   /**
    * primary = 實心墨色(頁面主要動作);ghost / secondary = 淡底的次要動作;
-   * outline = 只有框線;destructive = 紅色;link = 文字連結;plain = 全透明
+   * outline = 只有框線;destructive = 紅色;link = 文字連結;plain = 全透明;
+   * plain-destructive = 全透明的紅字(列表每一列的刪除,實心紅太重)
    */
   variant?: Variant;
   /** sm 看起來小一號,點擊範圍仍是 44px */
@@ -68,6 +72,7 @@ const VARIANT: Record<Variant, NonNullable<ButtonVariants['variant']>> = {
   destructive: 'destructive',
   link: 'link',
   plain: 'ghost',
+  'plain-destructive': 'ghost',
 };
 
 const scSize = computed<ButtonVariants['size']>(() => {
@@ -102,6 +107,7 @@ const NuxtLinkComponent = resolveComponent('NuxtLink');
       // ScButton 預設 shrink-0;同一列放兩顆 block 按鈕時要能一起縮,不然會撐破
       !iconOnly && 'shrink',
       TEXT_SIZE[size],
+      variant === 'plain-destructive' && 'text-debit hover:bg-debit/10 hover:text-debit',
       block && 'w-full',
       // NuxtLink 沒有 disabled 屬性,自己補上視覺與擋點擊
       to && isInert && 'opacity-50 pointer-events-none',

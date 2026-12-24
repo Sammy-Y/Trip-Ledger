@@ -15,6 +15,8 @@
  *
  * footer 裡的送出鈕要送出 body 裡的表單時,用 <form id="x"> + <UiAppButton type="submit" form="x">。
  *
+ * 面板可以疊(後開的在上);確認對話框用 <UiConfirmSheet>。
+ *
  * 行為:Esc 關閉、點背景關閉、開啟時鎖住背景滾動、開啟時焦點移進面板並鎖在裡面(Tab 循環)、
  * 關閉後焦點回到原本的元素。這些由 Reka Dialog 提供,裡面的 Select / Popover 開著時
  * Esc 只關最上層那一個,所以**不要**自己在 document 上掛 keydown。
@@ -53,6 +55,21 @@ watch(open, (isOpen, wasOpen) => {
   if (!isOpen && wasOpen) emit('close');
 });
 
+// ---- 疊放順序 ----------------------------------------------------------------
+/**
+ * Portal 開啟時才掛、離場完才拆,讓 DOM 順序 = 開啟順序。
+ * 一直掛著的話順序等於 template 裡的宣告順序:後開的面板會畫在先開的底下,
+ * Reka 判斷「誰在上層」看的也是 DOM 順序。
+ */
+const rendered = ref(open.value);
+watch(open, (isOpen) => {
+  if (isOpen) rendered.value = true;
+});
+
+function onAfterLeave(): void {
+  if (!open.value) rendered.value = false;
+}
+
 const widthClass = computed(() => ({
   sm: 'md:max-w-sm',
   md: 'md:max-w-md',
@@ -84,10 +101,15 @@ watch(layerEl, async (el) => {
  * 補 Reka 焦點鎖的一個洞:焦點所在的按鈕在送出中變成 disabled 之後按 Tab,
  * 焦點鎖想把焦點丟回「上一個元素」,而那顆按鈕已經不能 focus,焦點就跑到背景頁面上。
  * 裡面的 Select / Popover 算在面板的上層,不會走到這裡。
+ *
+ * 焦點在別種對話框(AlertDialog)裡時一定要放手:兩邊互搶會變成同步的無限迴圈,整個分頁凍結。
+ * 下層的面板不在此限 —— 焦點掉到它身上要收回來,而它不會來搶(它看上層不算「外面」)。
  */
 function onFocusOutside(): void {
   const panel = layerEl.value?.querySelector('[data-sheet-panel]');
-  if (panel && !panel.contains(document.activeElement)) focusPanel();
+  const active = document.activeElement;
+  if (!panel || panel.contains(active)) return;
+  if (!active?.closest('[role=alertdialog], [role=dialog]:not([data-sheet-panel])')) focusPanel();
 }
 
 // ---- 關閉條件 ----------------------------------------------------------------
@@ -115,13 +137,13 @@ function onPointerDownOutside(event: PointerDownOutsideEvent): void {
 
 <template>
   <ScDialog v-model:open="open">
-    <DialogPortal>
+    <DialogPortal v-if="rendered">
       <!--
         進出場交給 Vue 的 Transition,不用 Reka 的 Presence(所以下面是 force-mount + v-if):
         Vue 在離場動畫期間不會再更新 DOM。很多呼叫端一關就把資料清掉
         (:open="!!target"),讓內容繼續反應的話,面板會在滑下去的途中變成空的。
       -->
-      <Transition name="ui-sheet" :duration="260">
+      <Transition name="ui-sheet" appear :duration="260" @after-leave="onAfterLeave">
         <div
           v-if="open"
           ref="layerEl"
