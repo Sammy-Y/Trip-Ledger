@@ -613,10 +613,18 @@ function applyInitial(src: Expense): void {
 watch(() => props.initial, (src) => {
   if (src) applyInitial(src);
 }, { immediate: true });
+
+/**
+ * Tab 走到的欄位捲到黏底區之外(距離見下面的 scroll-margin)。瀏覽器聚焦時的自動捲動不夠:
+ * 多行欄位只保證游標那一行看得到。只掛在按鍵上,滑鼠和觸控點欄位不會跳。
+ */
+function revealFocused(event: KeyboardEvent): void {
+  (event.target as HTMLElement).scrollIntoView({ block: 'nearest' });
+}
 </script>
 
 <template>
-  <form class="space-y-4" @submit.prevent="onSubmit">
+  <form class="space-y-4" @submit.prevent="onSubmit" @keyup.tab="revealFocused">
     <!-- 共同 / 個人:雙軌帳本的入口,放最上面 -->
     <UiSegmented
       v-model="kind"
@@ -848,3 +856,27 @@ watch(() => props.initial, (src) => {
     </div>
   </form>
 </template>
+
+<style scoped>
+/*
+ * 鍵盤 Tab 到的欄位不能藏在黏底的送出區(手機再加分頁列)或黏頂標頭後面。
+ * 用 scroll-margin 掛在欄位自己身上:不動 html 的 scroll-padding,離開這頁什麼都不會留下。
+ */
+form :deep(:is(input, textarea, button:not([type='submit']), a, [tabindex])) {
+  scroll-margin-top: 4rem;
+  scroll-margin-bottom: calc(57px + var(--safe-b) + 4.5rem);
+}
+
+@media (min-width: 48rem) {
+  form :deep(:is(input, textarea, button:not([type='submit']), a, [tabindex])) {
+    scroll-margin-top: 0;
+    scroll-margin-bottom: 4.5rem;
+  }
+}
+
+/* sheet 裡沒有標頭和分頁列 */
+[data-sheet-panel] form :deep(:is(input, textarea, button:not([type='submit']), a, [tabindex])) {
+  scroll-margin-top: 0;
+  scroll-margin-bottom: calc(var(--safe-b) + 4.5rem);
+}
+</style>

@@ -81,6 +81,15 @@ const summaryLoading = computed(() => (
   (sharedTrack.status.value === 'pending' || personalTrack.status.value === 'pending')
   && totalCount.value === 0
 ));
+/**
+ * 清單區要顯示的錯誤:目前這一軌失敗,或兩軌加起來 0 筆而另一軌失敗 ——
+ * 後者抓不到的那一軌可能有資料,不能說「這趟還沒有任何花費」。
+ */
+const panelError = computed(() => {
+  if (listError.value) return listError.value;
+  if (totalCount.value || summaryLoading.value) return null;
+  return messageOf(sharedTrack.error.value) ?? messageOf(personalTrack.error.value);
+});
 /** 載入失敗時不要擺一張全是「—」的摘要卡在錯誤訊息上面 */
 const showSummary = computed(() => summaryLoading.value || totalCount.value > 0);
 
@@ -694,9 +703,9 @@ async function confirmDelete(): Promise<void> {
         class="rounded-2xl focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <!-- 錯誤 -->
-        <ScCard v-if="listError" class="p-5 text-center">
+        <ScCard v-if="panelError" class="p-5 text-center">
           <Icon name="lucide:cloud-off" size="22" class="mb-2 text-muted-foreground" />
-          <p class="text-sm text-debit" role="alert">{{ listError }}</p>
+          <p class="text-sm text-debit" role="alert">{{ panelError }}</p>
           <UiAppButton variant="outline" icon="lucide:rotate-cw" class="mt-3" @click="retry()">
             重新載入
           </UiAppButton>

@@ -141,7 +141,8 @@ app/
   components/
     expense/  ExpenseForm · PayerEditor · SplitEditor · ExpenseRow · ExpenseDetail
     settle/   TransferCard · MemberBalanceRow
-              RoundPanel ★ · RoundItemList · RoundTransferList · RoundHistoryCard
+              RoundPanel ★ · RoundItemList · RoundTransferList · RoundHistoryCard · RepaymentList
+    fx/       ExchangeSheet · WalletSection
     plan/     ReservationCard
     shadcn/   shadcn-vue 的產生檔,<ScXxx>
     ui/       共用元件,<UiXxx>:AppButton · AppField · AppSelect · AmountInput
@@ -149,7 +150,9 @@ app/
               AppSheet · ConfirmSheet · Notice · AppToaster
               SectionHeader · FieldGroup · StatRow · IconTile · PersonAvatar
               Money · EmptyState · LoadingBlock
+  lib/          date · expense · split · transfer-text · utils（要自己 import）
   composables/  useApi · useTrip · useTripId · usePushSubscription
+                useAuth · useEntryDefaults · useShareText · useToast
   service-worker/sw.ts        自訂 SW：接收推播,再打 POST /api/push/notices 取內容
   assets/css/main.css         設計系統（token,只有淺色）
 
