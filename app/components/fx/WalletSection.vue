@@ -1,28 +1,25 @@
 <script setup lang="ts">
 /**
- * 錢包 —— 「我手上還剩多少現金」。自動註冊名稱是 <FxWalletSection>。issue #6
+ * 錢包 —— 「我手上還剩多少現金」。自動註冊名稱是 <FxWalletSection>。issue #6 / #8
  *
- * ── 這一區在回答三個問題 ────────────────────────────────────────
- *
- *   我這趟換了多少日幣?折合台幣多少?   → 換匯那一列(含加權平均匯率)
- *   我花了多少日幣?                     → 自己花 / 投入公費 分開兩列
- *   **我手上還剩多少?**                 → 還剩
- *
- * 三個數字**刻意分開顯示**,因為「我口袋剩多少」和「我花在自己身上多少」
- * 是兩種讀法而且兩個都要:投入公費的錢確實離手了(所以要從剩餘扣掉),
- * 但那不是「我花的」(它會回到公費、最後退還)。合成一個數字之後兩題都答不出來。
+ * 「我」(見 useMe)的錢包排最前面並直接攤開,其他人每人收成一行。
+ * 每人每幣別一塊 <FxWalletBlock>:預設只看「還剩」,自己花 / 投入公費等明細收合。
+ * 那兩個刻意分開列:投入公費的錢確實離手了,但那不是「我花的」(它會回到公費)。
+ * 對不上時從「盤點」進 <FxReconcileSheet>。
  *
  * ── 為什麼整區包成一個元件 ──────────────────────────────────────
  *
- * overview.vue 已經 1200 多行,而這一區自己就有清單、表單、刪除確認三塊狀態。
+ * overview.vue 已經 1200 多行,而這一區自己就有清單、表單、刪除確認幾塊狀態。
  * 塞進去的話那頁的 script 會有兩套互不相干的 CRUD 狀態機並排
  * (公費金流一套、換匯一套),而它們的變數名字只差一兩個字 ——
  * 那是「改到錯的那一套」最好的溫床。
  *
  * 父層只需要:給 wallets、給人名單、聽 changed 去重抓 balance。
  */
-import type { FxExchange, Member, WalletCurrency, WalletSummary } from '~~/shared/types';
+import type { FxExchange, Member, WalletSummary } from '~~/shared/types';
 import { CURRENCY_LABEL, exchangeRate, formatMoney, formatRate } from '~~/shared/money';
+import { useTimeoutFn } from '@vueuse/core';
+import { findWalletRow } from '~/lib/reconcile';
 
 const props = defineProps<{
   tripId: string;
@@ -36,64 +33,20 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  /** 換匯紀錄有變動 —— 父層要重抓 balance,錢包的每個數字都會變 */
+  /** 換匯紀錄或盤點有變動 —— 父層要重抓 balance,錢包的數字會變 */
   changed: [];
 }>();
 
 const api = useApi();
 const basePath = computed(() => `/api/trips/${encodeURIComponent(props.tripId)}/fx/exchanges`);
 
-// ── 錢包的顯示 ──────────────────────────────────────────────
-/**
- * 加權平均匯率。付出的幣別只有一種時才算得出來 ——
- * 一個錢包同時用台幣和美金換進來的話,「平均匯率」是哪一個幣別的平均?
- * 沒有答案,所以回 null 而不是硬算一個看起來像數字的東西。
- *
- * 算的是 Σ付出 ÷ Σ換到,不是把每筆的匯率再平均
- * (那個會得到 0.2075 而正確答案是 0.2067,推導見 schema.sql 的 fx_exchanges)。
- */
-function avgRateOf(row: WalletCurrency): number | null {
-  if (row.costs.length !== 1) return null;
-  const paid = row.costs[0]!;
-  return exchangeRate(row.exchangedInMinor, row.currency, paid.amountMinor, paid.currency);
-}
+// ── 「我是誰」與錢包的排列 ──────────────────────────────────
+// 存的 key 是 trip.id,而 props.tripId 是網址那一段(可能是 share_token)
+const { trip } = useTrip(() => props.tripId);
+const { meId } = useMe(() => trip.value?.id, () => props.people);
 
-/** 「NT$3,100 · 平均 0.2067」。多種付出幣別時只列金額,不講平均。 */
-function costText(row: WalletCurrency): string {
-  if (!row.costs.length) return '';
-  const amounts = row.costs.map(c => formatMoney(c.amountMinor, c.currency)).join(' + ');
-  const rate = avgRateOf(row);
-  return rate == null ? amounts : `${amounts} · 平均 ${formatRate(rate)}`;
-}
-
-/**
- * 一塊錢包裡要列出來的「離手 / 收到」明細。
- *
- * 前兩列(自己花、投入公費)**一律顯示,即使是 0** —— 它們是這一區的主要內容,
- * 忽隱忽現的話使用者每次看到的版面都不一樣,而且 0 本身是有意義的答案
- * (「我還沒開始花」)。後面三列只在非 0 時出現:多數旅程根本不會用到,
- * 常駐三個 0 只會把真正要看的四個數字擠掉。
- */
-function linesOf(row: WalletCurrency) {
-  const potLabel = props.potName ? `投入${props.potName}` : '投入公費';
-  const out: Array<{ key: string; label: string; minor: number; sign: '-' | '+' }> = [
-    { key: 'cash', label: '自己花', minor: row.cashSpentMinor, sign: '-' },
-    { key: 'pot', label: potLabel, minor: row.potContributedMinor, sign: '-' },
-  ];
-  // 拿這個幣別再去換別的:換回台幣、當地 ATM 用日幣現金換……都是這一種。
-  // 漏掉它的症狀正好是這個功能最不能出的錯:把日幣換回台幣之後,
-  // 錢包還說你手上有那筆錢。
-  if (row.exchangedOutMinor) {
-    out.push({ key: 'out', label: '換成其他幣別', minor: row.exchangedOutMinor, sign: '-' });
-  }
-  if (row.repaidOutMinor) {
-    out.push({ key: 'repaid', label: '還款付出', minor: row.repaidOutMinor, sign: '-' });
-  }
-  if (row.receivedInMinor) {
-    out.push({ key: 'received', label: '收到還款 / 退還', minor: row.receivedInMinor, sign: '+' });
-  }
-  return out;
-}
+const myWallet = computed(() => props.wallets.find(w => w.memberId === meId.value) ?? null);
+const otherWallets = computed(() => props.wallets.filter(w => w.memberId !== meId.value));
 
 // ── 換匯紀錄清單 ────────────────────────────────────────────
 /** null = 還沒抓過 / 抓失敗(再展開一次會重抓);[] = 抓到了但沒有紀錄 */
@@ -143,13 +96,51 @@ const sheetOpen = ref(false);
 /** null = 新增;有值 = 改那一列 */
 const editing = ref<FxExchange | null>(null);
 
+/** 換匯面板新增時先帶好的人與幣別;只有從盤點過來才有值 */
+const preset = ref<{ memberId: string; currency: string } | null>(null);
+
 function openCreate() {
+  exchangeAfterClose.stop();
   editing.value = null;
+  preset.value = null;
   sheetOpen.value = true;
 }
 function openEdit(e: FxExchange) {
+  exchangeAfterClose.stop();
   editing.value = e;
+  preset.value = null;
   sheetOpen.value = true;
+}
+
+// ── 盤點 ────────────────────────────────────────────────────
+/** 關閉後不清掉:面板滑下去的途中還要有內容可畫 */
+const target = ref<{ memberId: string; name: string; currency: string; bookMinor: number } | null>(null);
+const reconcileOpen = ref(false);
+/** 重抓後那塊錢包可能不見了,退回打開當下的數字 */
+const targetBook = computed(() => {
+  const t = target.value;
+  if (!t) return 0;
+  return findWalletRow(props.wallets, t.memberId, t.currency)?.remainingMinor ?? t.bookMinor;
+});
+
+function openReconcile(w: WalletSummary, currency: string, bookMinor: number) {
+  exchangeAfterClose.stop();
+  target.value = { memberId: w.memberId, name: w.name, currency, bookMinor };
+  reconcileOpen.value = true;
+}
+
+// 等盤點面板離場完再開換匯:同時開的話,前者收尾時把焦點還給「盤點」鈕,會搶走新面板的焦點
+const exchangeAfterClose = useTimeoutFn(() => {
+  const t = target.value;
+  if (!t) return;
+  editing.value = null;
+  preset.value = { memberId: t.memberId, currency: t.currency };
+  sheetOpen.value = true;
+}, 300, { immediate: false });
+
+function goExchange() {
+  reconcileOpen.value = false;
+  exchangeAfterClose.start();
 }
 
 async function onSaved() {
@@ -242,7 +233,13 @@ async function confirmDelete() {
     <div class="flex items-start gap-3">
       <UiIconTile icon="lucide:wallet" size="sm" />
       <div class="min-w-0 flex-1">
-        <UiSectionHeader title="錢包" description="剩餘 = 換到的 − 離手的 + 收到的。逐幣別、逐人分開算。" />
+        <!-- 還沒有錢包時沒有「盤點」可以按,不要提它 -->
+        <UiSectionHeader
+          title="錢包"
+          :description="wallets.length
+            ? '每個人手上的現金還剩多少。和實際數的不一樣,就按「盤點」。'
+            : '每個人手上的現金還剩多少。'"
+        />
       </div>
     </div>
 
@@ -258,58 +255,56 @@ async function confirmDelete() {
       </p>
     </div>
 
-    <div v-for="w in wallets" :key="w.memberId" class="mt-4">
+    <!-- 「我」的錢包:排最前面、直接攤開 -->
+    <div v-if="myWallet" class="mt-4">
       <h3 class="flex min-w-0 items-center gap-2 text-sm font-semibold">
-        <UiPersonAvatar :name="w.name" size="sm" />
-        <span class="min-w-0 truncate">{{ w.name }}</span>
+        <UiPersonAvatar :name="myWallet.name" size="sm" />
+        <span class="min-w-0 truncate">{{ myWallet.name }}</span>
       </h3>
-
-      <div
-        v-for="row in w.by_currency" :key="row.currency"
-        class="mt-2 rounded-xl bg-muted p-3"
-      >
-        <!-- 換到多少(以及它實際花了多少台幣、平均匯率多少) -->
-        <div class="flex items-baseline justify-between gap-3">
-          <span class="text-xs font-semibold">
-            換到的{{ CURRENCY_LABEL[row.currency] ?? row.currency }}
-          </span>
-          <UiMoney :minor="row.exchangedInMinor" :currency="row.currency" />
-        </div>
-        <p v-if="costText(row)" class="tnum mt-0.5 text-xs text-muted-foreground">
-          {{ costText(row) }}
-        </p>
-
-        <!-- 離手 / 收到的明細 -->
-        <dl class="mt-2 space-y-1">
-          <div v-for="line in linesOf(row)" :key="line.key" class="flex items-baseline justify-between gap-3">
-            <dt class="min-w-0 truncate text-xs text-muted-foreground">
-              {{ line.label }}
-            </dt>
-            <dd class="tnum shrink-0 text-xs">
-              {{ line.sign }}{{ formatMoney(line.minor, row.currency) }}
-            </dd>
-          </div>
-        </dl>
-
-        <!-- 還剩多少 —— 這一區存在的理由,所以它是唯一放大的數字 -->
-        <div class="mt-2 flex items-baseline justify-between gap-3 border-t pt-2">
-          <span class="text-xs font-semibold">還剩</span>
-          <span
-            class="tnum text-2xl font-semibold tracking-tight"
-            :class="row.remainingMinor < 0 ? 'text-debit' : 'text-credit'"
-          >{{ formatMoney(row.remainingMinor, row.currency) }}</span>
-        </div>
-
-        <!--
-          負數只警告不阻擋:最常見的原因是在當地 ATM 提過款還沒記,
-          而那是「少記了一筆」而不是「記錯了」。擋下來只會讓人沒辦法繼續記帳。
-        -->
-        <UiNotice v-if="row.remainingMinor < 0" variant="inline" tone="warn" class="mt-1.5">
-          花掉的比換到的多 —— 通常是在當地 ATM 提過款、或有人先幫你墊了現金還沒記進來。
-          補記一筆換匯就會歸位。
-        </UiNotice>
-      </div>
+      <FxWalletBlock
+        v-for="row in myWallet.by_currency" :key="row.currency"
+        class="mt-2"
+        :row="row"
+        :name="myWallet.name"
+        :pot-name="potName"
+        @reconcile="openReconcile(myWallet, row.currency, row.remainingMinor)"
+      />
     </div>
+
+    <!-- 其他人:一人一行,展開才看得到內容 -->
+    <UiDisclosure
+      v-for="w in otherWallets" :key="w.memberId"
+      as="h3"
+      class="mt-2"
+      trigger-class="min-h-11 rounded-xl border px-3"
+    >
+      <template #trigger>
+        <UiPersonAvatar :name="w.name" size="sm" />
+        <span class="min-w-0 truncate text-sm font-semibold">{{ w.name }}</span>
+      </template>
+      <!-- 幣別上下疊:並排的話 320px 上名字會被擠到看不見 -->
+      <template #meta>
+        <span class="flex flex-col items-end">
+          <UiMoney
+            v-for="row in w.by_currency" :key="row.currency"
+            :minor="row.remainingMinor"
+            :currency="row.currency"
+            :class="row.remainingMinor < 0 ? 'text-debit' : 'text-foreground'"
+          />
+        </span>
+      </template>
+
+      <FxWalletBlock
+        v-for="row in w.by_currency" :key="row.currency"
+        class="mt-2"
+        :row="row"
+        :name="w.name"
+        :pot-name="potName"
+        @reconcile="openReconcile(w, row.currency, row.remainingMinor)"
+      />
+    </UiDisclosure>
+
+    <FxWhoAmISwitch v-if="wallets.length" class="mt-2" :trip-id="tripId" :people="people" />
 
     <!--
       ── 逐筆換匯紀錄 ──
@@ -396,7 +391,22 @@ async function confirmDelete() {
       :people="people"
       :base-currency="baseCurrency"
       :editing="editing"
+      :preset="preset"
       @saved="onSaved"
+    />
+
+    <FxReconcileSheet
+      v-if="target"
+      v-model:open="reconcileOpen"
+      :trip-id="tripId"
+      :member-id="target.memberId"
+      :name="target.name"
+      :is-me="target.memberId === meId"
+      :currency="target.currency"
+      :book-minor="targetBook"
+      @saved="emit('changed')"
+      @stale="emit('changed')"
+      @exchange="goExchange"
     />
 
     <!--

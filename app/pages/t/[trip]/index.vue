@@ -51,6 +51,23 @@ const balanceState = useAsyncData<Balance | null>(
 const sharedList = computed<Expense[]>(() => sharedTrack.data.value ?? []);
 const personalList = computed<Expense[]>(() => personalTrack.data.value ?? []);
 
+// ── 我是誰 / 我的現金 ───────────────────────────────────────
+// 用 trip.id 而不是網址那一段:同一趟可能從 id 或 share_token 進來
+const { meId, shouldAsk, choose, skip: skipMe } = useMe(() => trip.value?.id, people);
+
+/** 選完卡片就不見了,所以要回一聲「記住了」,順便說去哪裡改 */
+function chooseMe(id: string): void {
+  choose(id);
+  toast.success(`記住了,你是${memberName(id)}`, { description: '選錯的話到「成員」頁改。' });
+}
+
+/** 空陣列 = 首頁不多出任何東西(沒選我是誰、我沒有錢包、還沒抓到或抓失敗) */
+const myCash = computed(() => {
+  if (balanceState.error.value) return [];
+  const wallets = balanceState.data.value?.wallets ?? [];
+  return wallets.find((w) => w.memberId === meId.value)?.by_currency ?? [];
+});
+
 // ── Tab ────────────────────────────────────────────────────
 const tab = ref<Kind>('shared');
 const TABS = [
@@ -581,6 +598,10 @@ async function confirmDelete(): Promise<void> {
 
 <template>
   <div>
+    <!-- 不看有沒有花費:剛開的旅程就可以先認人 -->
+    <FxWhoAmICard v-if="shouldAsk" class="mb-4" :people="people" @choose="chooseMe" @skip="skipMe" />
+    <FxMyCashCard v-if="myCash.length" class="mb-4" :trip-id="tripId" :rows="myCash" />
+
     <!-- ═════════ 頂部摘要卡 ═════════ -->
     <ScCard as="section" v-if="showSummary" class="mb-4 p-4 md:p-5">
       <div class="mb-3.5 flex items-baseline justify-between gap-3">

@@ -1,6 +1,17 @@
+<script lang="ts">
+/**
+ * 最後一次記帳的序號:背景查回來的剩餘,只有最新那一筆的還算數。
+ * 放在元件外面,離開這頁再回來記下一筆,舊的回應一樣作廢。
+ */
+let latestSave = 0;
+</script>
+
 <script setup lang="ts">
+import { toast as sonner } from 'vue-sonner';
 import type { Balance } from '~~/shared/types';
 import { toMinor } from '~~/shared/money';
+import { cashLeftText, cashPayerOf } from '~/lib/cash-left';
+import { findWalletRow } from '~/lib/reconcile';
 
 /**
  * 記一筆支出。表單本體在 ExpenseForm,這頁只負責取資料與送出。
@@ -26,6 +37,9 @@ import { toMinor } from '~~/shared/money';
  * 匯率沒有因此消失 —— 它在支出明細裡(ExpenseDetail 的「換算匯率」那節),
  * 那裡才是回頭稽核的地方;記帳當下沒有人在核匯率。
  * 「記了幾筆」留在標題旁邊,那是 toast 消失之後唯一還看得到的證據。
+ *
+ * 單一付款人的現金支出,另外在背景查記完之後的剩餘,查到且那則 toast 還在
+ * 就補一句上去。不等它:「已記下」不能因為這個數字而變慢。
  */
 const route = useRoute();
 const tripId = computed(() => String(route.params.trip ?? ''));
@@ -92,6 +106,44 @@ function spendFromPot(payload: Record<string, unknown>): void {
 
 const form = useTemplateRef<{ startNextEntry: () => void }>('form');
 
+/** 負數那句要照著處理,停久一點(毫秒,同 useToast 的 warn) */
+const NEGATIVE_MS = 4500;
+
+/** 跳「已記下」;付的是現金的話,剩餘查到了再補在同一則上。 */
+function announceSaved(payload: Record<string, unknown>): void {
+  const seq = ++latestSave;
+  const what = String(payload.description ?? '').trim();
+  const title = what ? `已記下「${what}」` : '已記下';
+  // 已關掉的 id 再呼叫一次,vue-sonner 會生一則新的出來,所以要自己記
+  let closed = false;
+  const markClosed = () => { closed = true; };
+  const id = toast.success(title, { onAutoClose: markClosed, onDismiss: markClosed });
+
+  const payerId = cashPayerOf(payload);
+  if (!payerId) return;
+  const currency = String(payload.currency);
+  const name = members.value.find((m) => m.id === payerId)?.name ?? '';
+  const isMe = payerId === meId.value;
+
+  api.get<Balance>(`/api/trips/${encodeURIComponent(tripId.value)}/balance`)
+    .then((balance) => {
+      if (closed || seq !== latestSave) return;
+      const row = findWalletRow(balance.wallets, payerId, currency);
+      if (!row) return;
+      const { text, negative } = cashLeftText({ row, name, isMe });
+      // 更新會讓 sonner 的倒數從頭算,所以一般情況不用另外處理
+      if (!negative) {
+        toast.success(title, { id, description: text });
+        return;
+      }
+      // 但它沿用建立時的秒數,更新時給的 duration 不算數:要停久一點只能自己收
+      toast.warn(title, { id, description: text, duration: Infinity });
+      setTimeout(() => sonner.dismiss(id), NEGATIVE_MS);
+    })
+    // 只是順便提醒的數字,拿不到就維持原本那則
+    .catch(() => {});
+}
+
 async function onSubmit(payload: Record<string, unknown>) {
   submitting.value = true;
   errorMessage.value = null;
@@ -101,8 +153,7 @@ async function onSubmit(payload: Record<string, unknown>) {
     savedCount.value += 1;
     rememberExpense(payload, members.value);
     spendFromPot(payload);
-    const what = String(payload.description ?? '').trim();
-    toast.success(what ? `已記下「${what}」` : '已記下');
+    announceSaved(payload);
     form.value?.startNextEntry();
   }
   catch (e) {

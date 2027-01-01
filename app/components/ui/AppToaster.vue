@@ -24,7 +24,8 @@ withDefaults(defineProps<{
 const TOAST_OPTIONS: ToasterProps['toastOptions'] = {
   closeButtonAriaLabel: '關閉',
   classes: {
-    toast: 'text-sm!',
+    // sonner 只在掛載時量高度,後來補上第二行的 toast 展開時會被壓回一行
+    toast: 'text-sm! data-[expanded=true]:h-auto!',
     success: '[&_[data-icon]]:text-credit',
     error: '[&_[data-icon]]:text-debit',
     warning: '[&_[data-icon]]:text-warn',

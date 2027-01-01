@@ -17,6 +17,7 @@ const SUITES = [
   ['app-lib', 'test/app-lib.test.ts'],
   ['me', 'test/me.test.ts'],
   ['reconcile', 'test/reconcile.test.ts'],
+  ['cash-left', 'test/cash-left.test.ts'],
   ['expense-form-reset', 'test/expense-form-reset.test.ts'],
   ['ledger', 'test/ledger.test.ts'],
   ['fx-rates', 'test/fx-rates.test.ts'],
