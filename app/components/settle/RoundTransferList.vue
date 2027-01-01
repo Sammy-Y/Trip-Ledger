@@ -38,10 +38,13 @@ const props = withDefaults(defineProps<{
   potId?: string | null;
   /** 兩筆以上才有意義的合計列。單筆時金額已經在列上了 */
   showTotal?: boolean;
+  /** 窄欄用:不放頭像、金額小一號,一筆盡量一行 */
+  compact?: boolean;
 }>(), {
   tone: 'recorded',
   potId: null,
   showTotal: true,
+  compact: false,
 });
 
 function nameOf(id: string): string {
@@ -84,7 +87,8 @@ const withTotal = computed(() => props.showTotal && rows.value.length > 1);
       <li
         v-for="row in rows"
         :key="row.key"
-        class="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
+        :class="compact ? 'min-h-11' : 'min-h-12'"
+        class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
         :aria-label="row.label"
       >
         <!--
@@ -94,7 +98,7 @@ const withTotal = computed(() => props.showTotal && rows.value.length > 1);
         -->
         <div class="flex min-w-0 flex-auto flex-wrap items-center gap-x-1.5 gap-y-1">
           <div class="flex min-w-0 items-center gap-1.5">
-            <UiPersonAvatar :name="row.fromName" :pot="row.fromIsPot" :tone="row.fromIsPot ? 'neutral' : 'debit'" size="sm" />
+            <UiPersonAvatar v-if="!compact" :name="row.fromName" :pot="row.fromIsPot" :tone="row.fromIsPot ? 'neutral' : 'debit'" size="sm" />
             <span class="min-w-0 text-sm font-medium break-words">{{ row.fromName }}</span>
           </div>
 
@@ -105,7 +109,7 @@ const withTotal = computed(() => props.showTotal && rows.value.length > 1);
               class="shrink-0 text-muted-foreground"
               aria-hidden="true"
             />
-            <UiPersonAvatar :name="row.toName" :pot="row.toIsPot" :tone="row.toIsPot ? 'neutral' : 'credit'" size="sm" />
+            <UiPersonAvatar v-if="!compact" :name="row.toName" :pot="row.toIsPot" :tone="row.toIsPot ? 'neutral' : 'credit'" size="sm" />
             <span class="min-w-0 text-sm font-medium break-words">{{ row.toName }}</span>
           </div>
         </div>
@@ -113,7 +117,7 @@ const withTotal = computed(() => props.showTotal && rows.value.length > 1);
         <UiMoney
           :minor="row.minor"
           :currency="currency"
-          :size="isDeferred ? 'md' : 'lg'"
+          :size="isDeferred || compact ? 'md' : 'lg'"
           class="ml-auto shrink-0"
         />
       </li>

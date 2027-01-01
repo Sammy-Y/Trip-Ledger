@@ -37,7 +37,8 @@ const emit = defineEmits<{
   retry: [];
 }>();
 
-const open = ref(false);
+/** 取消按錯的還款是常用動作,預設就列出來 */
+const open = ref(true);
 
 /** settled_at 是 UTC 但沒有 Z,不補的話會被當成當地時間 */
 function dayText(raw: string): string {
@@ -59,7 +60,7 @@ const rows = computed(() => props.settlements.map((s) => {
 </script>
 
 <template>
-  <section v-if="rows.length || error" class="space-y-2.5" aria-label="已還款紀錄">
+  <section v-if="rows.length || error" class="flex min-w-0 flex-col gap-2.5" aria-label="已還款紀錄">
     <!-- 重抓失敗時頁面會留著上一次的清單,要講清楚那不是最新的 -->
     <UiNotice v-if="error" tone="debit" :title="rows.length ? '已還款紀錄重新載入失敗' : '載不到已還款紀錄'">
       {{ error }}<template v-if="rows.length">(下面是上一次拿到的清單)</template>
@@ -70,22 +71,22 @@ const rows = computed(() => props.settlements.map((s) => {
       </template>
     </UiNotice>
 
-    <ScCard v-if="rows.length" class="overflow-hidden">
+    <ScCard v-if="rows.length" class="flex-1 overflow-hidden rounded-2xl">
       <UiDisclosure
         v-model:open="open"
-        as="h3"
-        trigger-class="min-h-14 px-4 py-3 hover:bg-muted focus-visible:ring-inset"
+        as="h2"
+        trigger-class="min-h-14 px-4 py-3 hover:bg-muted focus-visible:ring-inset md:px-5.5"
         content-class="border-t"
       >
         <template #trigger>
-          <span class="text-sm font-semibold">已還款紀錄</span>
+          <span class="text-base font-bold">已還款紀錄</span>
         </template>
         <template #meta>
           <span class="tnum">{{ rows.length }}</span> 筆
         </template>
 
         <ul class="divide-y">
-          <li v-for="r in rows" :key="r.raw.id" class="px-4 py-3">
+          <li v-for="r in rows" :key="r.raw.id" class="px-4 py-2 md:px-5.5">
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <p class="min-w-0 flex-auto text-sm font-medium break-words">
                 {{ r.from }}

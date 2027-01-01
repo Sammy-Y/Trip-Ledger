@@ -193,10 +193,10 @@ const showTotal = computed(() => groups.value.length > 1);
                   :key="c.key"
                   as="span"
                   variant="neutral"
-                  class="max-w-full shrink flex-wrap whitespace-normal"
+                  class="max-w-full shrink flex-wrap rounded-lg whitespace-normal"
                 >
                   <Icon v-if="c.isPot" name="lucide:piggy-bank" aria-hidden="true" />
-                  <span class="min-w-0 break-all">{{ c.name }}</span>
+                  <span class="min-w-0 wrap-anywhere">{{ c.name }}</span>
                   <!-- 單一付款人且付全額:金額就是上面那個,不必再寫 -->
                   <span v-if="!row.singlePayer" class="tnum font-normal text-muted-foreground">{{ formatMoney(c.minor, currency) }}</span>
                 </ScBadge>
@@ -215,10 +215,10 @@ const showTotal = computed(() => groups.value.length > 1);
                 :key="c.key"
                 as="span"
                 variant="neutral"
-                class="max-w-full shrink flex-wrap whitespace-normal"
+                class="max-w-full shrink flex-wrap rounded-lg whitespace-normal"
               >
                 <Icon v-if="c.isPot" name="lucide:piggy-bank" aria-hidden="true" />
-                <span class="min-w-0 break-all">{{ c.name }}</span>
+                <span class="min-w-0 wrap-anywhere">{{ c.name }}</span>
                 <span class="tnum font-normal text-muted-foreground">{{ formatMoney(c.minor, currency) }}</span>
               </ScBadge>
               <ScBadge v-if="!row.shares.length" as="span" variant="warn">沒有分攤紀錄</ScBadge>

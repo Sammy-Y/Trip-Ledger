@@ -49,7 +49,7 @@ function contributionSummary(r: PotCurrency): string {
     </template>
 
     <p v-if="!hasMoves" class="text-sm leading-relaxed text-muted-foreground">
-      還沒有人投入公費。先記下每個人拿了多少錢出來,之後記帳時勾「這筆從{{ pot.name }}付」就會自動均分。
+      還沒有人投入公費。先記下每個人拿了多少錢出來,之後記帳時在「誰付的錢」點「{{ pot.name }}」,就會自動均分。
     </p>
 
     <DefineDetail v-slot="{ row }">

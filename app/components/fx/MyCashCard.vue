@@ -28,7 +28,7 @@ const ariaLabel = computed(() => {
     :aria-label="ariaLabel"
     class="block rounded-2xl transition active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
   >
-    <ScCard class="flex min-h-14 items-center gap-2 px-4 py-2">
+    <ScCard class="flex min-h-14 items-center gap-2 px-4 py-2 md:px-5.5">
       <!-- 放不下時金額整組換到下一行,不擠壓也不截斷數字 -->
       <div class="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
         <span class="text-sm font-semibold">我的現金還剩</span>

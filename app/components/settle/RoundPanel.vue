@@ -65,8 +65,12 @@ const nothingToDo = computed(() => itemCount.value === 0 && recorded.value.lengt
 const blocked = computed(() => props.block.blocked_reason ?? null);
 const canClose = computed(() => !blocked.value && !nothingToDo.value);
 
-/** 明細可以收起來:對過帳之後那一長串就只是佔位置 */
-const detailOpen = ref(true);
+/**
+ * 明細預設收起:那一長串是對帳時才要看的。
+ * 被擋住時例外 —— 是哪一筆有問題只標在明細裡,收著的話使用者找不到。
+ */
+const detailOpen = ref(!!props.block.blocked_reason);
+watch(blocked, (reason) => { if (reason) detailOpen.value = true; });
 
 /**
  * 有明細但算下來沒有人要轉帳(例如每個人都剛好付了自己那份,
@@ -78,20 +82,13 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
 
 <template>
   <ScCard as="section" class="overflow-hidden" :aria-label="`${label}本次要結算`">
-    <header class="border-b px-4 py-3">
+    <header class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 pt-4 md:px-5.5 md:pt-5">
+      <h3 class="text-base leading-snug font-bold">本次要結算({{ label }})</h3>
       <!-- 沒東西可結的時候不要宣告「會是第 N 次」—— 那一輪根本不會發生 -->
-      <UiSectionHeader
-        as="h4"
-        title="本次要結算"
-        :description="nothingToDo ? `【${label}】` : `【${label}】這一輪會是第 ${block.seq} 次結算`"
-      >
-        <template v-if="!nothingToDo" #action>
-          <ScBadge variant="neutral" class="tnum">第 {{ block.seq }} 次</ScBadge>
-        </template>
-      </UiSectionHeader>
+      <ScBadge v-if="!nothingToDo" variant="neutral" class="tnum">第 {{ block.seq }} 次</ScBadge>
     </header>
 
-    <div class="space-y-4 p-4">
+    <div class="space-y-3 px-4 pt-3 pb-4 md:px-5.5 md:pb-5">
       <!-- ── 被擋住:寧可不結也不要寫入錯的金額 ── -->
       <UiNotice v-if="blocked" tone="warn" icon="lucide:shield-alert">
         {{ blocked }}
@@ -110,7 +107,7 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
         <!-- ═════ ① 明細 ═════ -->
         <section>
           <!-- keep-mounted:收起來只是藏,不重建那一長串 -->
-          <UiDisclosure v-if="itemCount" v-model:open="detailOpen" as="h5" keep-mounted content-class="pt-2">
+          <UiDisclosure v-if="itemCount" v-model:open="detailOpen" as="h4" keep-mounted content-class="pt-2">
             <template #trigger>
               <Icon name="lucide:receipt-text" size="0.8125rem" class="shrink-0 text-muted-foreground" aria-hidden="true" />
               <span class="text-xs font-semibold text-muted-foreground">要列入的明細</span>
@@ -127,7 +124,7 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
           </UiDisclosure>
 
           <template v-else>
-            <UiSectionHeader as="h5" size="xs" icon="lucide:receipt-text" title="要列入的明細" :count="`${itemCount} 筆`" />
+            <UiSectionHeader as="h4" size="xs" icon="lucide:receipt-text" title="要列入的明細" :count="`${itemCount} 筆`" />
             <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
               這個幣別沒有新的明細 —— 下面的轉帳是之前結算後還沒還完的部分。
             </p>
@@ -135,9 +132,9 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
         </section>
 
         <!-- ═════ ② 結果 ═════ -->
-        <section class="border-t pt-3.5">
+        <section class="border-t pt-3">
           <UiSectionHeader
-            as="h5"
+            as="h4"
             size="xs"
             icon="lucide:arrow-left-right"
             title="結算結果"
@@ -151,14 +148,12 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
               :names="names"
               :pot-id="potId"
               tone="recorded"
+              compact
               class="mt-2"
             />
+            <!-- 一定要講:使用者會拿明細的金額來驗。完整理由在頁面的「關於這些數字」 -->
             <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
-              金額是把<strong class="font-medium text-foreground">整趟到現在</strong>的共同花費<template
-                v-if="potId"
-              >(含{{ potName }}付掉的)</template>一起抵銷後的結果,不是上面那幾筆的加總 ——
-              只算未結的那一小段會重複要錢,所以刻意不那樣算。
-              筆數是已簡化的組合,金額一定對得上,但不保證是筆數最少的組法。
+              金額是把<strong class="font-medium text-foreground">整趟到現在</strong>的帳一起抵銷的結果,不是上面那幾筆明細的加總。
             </p>
           </template>
 
@@ -171,7 +166,7 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
       </template>
 
       <!-- ═════ ③ 動作 ═════ -->
-      <div v-if="!nothingToDo" class="border-t pt-3.5">
+      <div v-if="!nothingToDo" class="border-t pt-3">
         <UiAppButton
           block
           icon="lucide:stamp"

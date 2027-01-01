@@ -171,7 +171,7 @@ async function shareList(): Promise<void> {
   <ScCard as="article" class="overflow-hidden">
     <!-- ── 標頭:整條可點,展開當時的明細 ── -->
     <UiDisclosure
-      as="h4"
+      as="h3"
       :open="expanded"
       trigger-class="min-h-14 px-3.5 py-3 hover:bg-muted focus-visible:ring-inset"
       content-class="space-y-4 border-t p-3.5"
@@ -193,12 +193,20 @@ async function shareList(): Promise<void> {
             · <span class="inline-block"><span class="tnum">{{ round.item_count }}</span> 筆明細</span>
             · <span class="inline-block"><span class="tnum">{{ round.transfer_count }}</span> 筆轉帳</span>
           </span>
+          <!-- 很窄的手機:金額放右邊會把標題擠成好幾行,改放在下面 -->
+          <span
+            v-if="round.transfer_count"
+            class="mt-0.5 hidden text-xs font-normal text-muted-foreground max-[23rem]:block"
+          >
+            轉帳合計
+            <UiMoney :minor="round.transfer_total_minor" :currency="round.currency" class="text-foreground" />
+          </span>
         </span>
       </template>
 
       <!-- 只蓋章、沒有轉帳的回合不要顯示「轉帳合計 ¥0」—— 那看起來像資料壞了 -->
       <template #meta>
-        <span class="text-right">
+        <span class="text-right max-[23rem]:hidden">
           <template v-if="round.transfer_count">
             <UiMoney :minor="round.transfer_total_minor" :currency="round.currency" class="text-foreground" />
             <span class="block leading-none">轉帳合計</span>
@@ -229,7 +237,7 @@ async function shareList(): Promise<void> {
         <!-- ① 結果:當時記下的轉帳 -->
         <section>
           <UiSectionHeader
-            as="h5"
+            as="h4"
             size="xs"
             icon="lucide:arrow-left-right"
             title="當時記下的轉帳"
@@ -264,7 +272,7 @@ async function shareList(): Promise<void> {
         <!-- ② 依據:當時列入的明細 -->
         <section class="border-t pt-3.5">
           <UiSectionHeader
-            as="h5"
+            as="h4"
             size="xs"
             icon="lucide:receipt-text"
             title="當時列入的明細"
@@ -286,7 +294,7 @@ async function shareList(): Promise<void> {
 
         <!-- ③ 算式:當時的淨額快照 -->
         <section v-if="netRows.length" class="border-t pt-3.5">
-          <UiSectionHeader as="h5" size="xs" icon="lucide:calculator" title="當時的淨額快照" />
+          <UiSectionHeader as="h4" size="xs" icon="lucide:calculator" title="當時的淨額快照" />
           <ul class="mt-1 divide-y">
             <UiStatRow v-for="n in netRows" :key="n.key" as="li" class="min-h-9">
               <template #label>

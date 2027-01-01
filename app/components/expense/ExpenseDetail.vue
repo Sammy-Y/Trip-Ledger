@@ -2,9 +2,13 @@
 import type { Expense } from '~~/shared/types';
 import { CURRENCY_LABEL, EXPONENT, formatMoney, fromMinor } from '~~/shared/money';
 import { splitEqually } from '~~/shared/split';
+import { isPlaceholderDescription } from '~/lib/expense';
 
 /**
  * 一筆支出的完整組成 —— 這頁最重要的一塊。
+ *
+ * 只有內容,沒有外框和按鈕:同一份要放進手機的底部面板和電腦版的右欄,
+ * 動作列(ExpenseActions)由外層固定在底部。
  *
  * 使用者要敢拿結算的數字去跟朋友要錢,就必須能回推每一筆是怎麼算出來的:
  *   1. 誰墊了多少(payers)
@@ -29,13 +33,14 @@ const props = withDefaults(defineProps<{
   potId: null,
 });
 
-defineEmits<{ edit: []; delete: []; duplicate: [] }>();
-
 function nameOf(id: string): string {
   return props.names.get(id) ?? '未知成員';
 }
 
 const isPersonal = computed(() => props.expense.kind === 'personal');
+const methodLabel = computed(() => (props.expense.payment_method === 'card' ? '刷卡' : '現金'));
+/** 記帳時沒填說明、由前端代填的「未命名 HH:mm」 */
+const needsDescription = computed(() => isPlaceholderDescription(props.expense.description));
 const amountMinor = computed(() => props.expense.amount_minor);
 
 /**
@@ -185,7 +190,26 @@ const createdText = computed(() => {
 </script>
 
 <template>
-  <div class="border-t bg-muted/50 px-4 pt-3.5 pb-4">
+  <div class="min-w-0">
+    <div class="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      <ExpenseCategoryTag :category="expense.category" variant="chip" />
+      <span class="tnum">{{ expense.spent_at }} · {{ methodLabel }} · {{ isPersonal ? '個人' : '共同' }}</span>
+      <ScBadge v-if="needsDescription" variant="outline" class="text-muted-foreground">待補說明</ScBadge>
+    </div>
+
+    <!--
+      已列入結算回合的支出不能改也不能刪(server 兩邊都回 409)。
+      放在最上面:按鈕少了兩顆,原因要在第一眼就看得到。
+      編輯 / 刪除直接不畫出來,在這裡說明原因 —— 讓人按下去、把表單填完、才在送出時看到
+      「不能修改」是很差的體驗,而且會讓人以為是系統壞了。
+      這段文字也是列首那個鎖的完整版:圖示只說得出「鎖住了」,
+      說不出「第幾次結算」和「怎麼解開」。
+    -->
+    <UiNotice v-if="expense.settlement_round_id" variant="inline" icon="lucide:lock" class="mb-3">
+      已列入{{ roundSeq ? `第 ${roundSeq} 次` : '' }}結算,不能修改或刪除。
+      要改請先到結算頁撤銷那次結算。
+    </UiNotice>
+
     <!-- 金額本體:原幣 + 換算估算值 -->
     <div class="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
       <div class="flex items-baseline gap-2">
@@ -203,7 +227,7 @@ const createdText = computed(() => {
 
     <!-- 付款人 vs 分攤:兩組不同的人,並排放才看得出差別 -->
     <!-- grid-cols-1:手機上的 auto 欄會被不換行的長名字撐寬,金額就被切掉 -->
-    <div class="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6">
+    <div class="grid grid-cols-1 gap-4">
       <!-- ── 誰墊的錢 ── -->
       <section>
         <UiSectionHeader
@@ -213,7 +237,7 @@ const createdText = computed(() => {
 
         <ul v-if="payerLines.length">
           <UiStatRow v-for="line in payerLines" :key="line.key" as="li">
-            <template #label><span class="truncate text-foreground">{{ line.name }}</span></template>
+            <template #label><span class="min-w-0 break-words text-foreground">{{ line.name }}</span></template>
             <UiMoney :minor="line.minor" :currency="expense.currency" />
           </UiStatRow>
           <UiStatRow v-if="!singlePayer" as="li" label="付款合計" class="mt-1 border-t border-dashed pt-1.5">
@@ -259,7 +283,7 @@ const createdText = computed(() => {
         <template v-else>
           <ul v-if="shareLines.length">
             <UiStatRow v-for="line in shareLines" :key="line.key" as="li">
-              <template #label><span class="truncate text-foreground">{{ line.name }}</span></template>
+              <template #label><span class="min-w-0 break-words text-foreground">{{ line.name }}</span></template>
               <UiMoney :minor="line.minor" :currency="expense.currency" />
             </UiStatRow>
             <UiStatRow v-if="shareLines.length > 1" as="li" label="分攤合計" class="mt-1 border-t border-dashed pt-1.5">
@@ -348,8 +372,8 @@ const createdText = computed(() => {
       <p class="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">{{ expense.note }}</p>
     </section>
 
-    <!-- ── 記錄資訊 + 動作 ── -->
-    <div class="mt-4 space-y-2 border-t pt-3">
+    <!-- ── 記錄資訊 ── -->
+    <div class="mt-4 border-t pt-3">
       <p class="text-[0.6875rem] leading-relaxed text-muted-foreground">
         <span>消費日 <span class="tnum">{{ expense.spent_at }}</span></span>
         <template v-if="createdText">
@@ -359,33 +383,6 @@ const createdText = computed(() => {
         <span class="mx-1">·</span>
         <span class="tnum">#{{ expense.id.slice(0, 8) }}</span>
       </p>
-
-      <!--
-        已列入結算回合的支出不能改也不能刪(server 兩邊都回 409)。
-        入口直接不畫出來並說明原因 —— 讓人按下去、把表單填完、才在送出時看到
-        「不能修改」是很差的體驗,而且會讓人以為是系統壞了。
-        這段文字也是列首那個鎖的完整版:圖示只說得出「鎖住了」,
-        說不出「第幾次結算」和「怎麼解開」。
-      -->
-      <UiNotice v-if="expense.settlement_round_id" variant="inline" icon="lucide:lock">
-        已列入{{ roundSeq ? `第 ${roundSeq} 次` : '' }}結算,不能修改或刪除。
-        要改請先到結算頁撤銷那次結算。
-      </UiNotice>
-
-      <!-- 複製是新增一筆,已結算的支出也能用,所以不受上面的鎖限制 -->
-      <div class="flex flex-wrap items-center gap-2">
-        <UiAppButton variant="outline" size="sm" icon="lucide:copy" @click="$emit('duplicate')">
-          複製一筆
-        </UiAppButton>
-        <span v-if="!expense.settlement_round_id" class="ml-auto flex items-center gap-1">
-          <UiAppButton variant="outline" size="sm" icon="lucide:pencil" @click="$emit('edit')">
-            編輯
-          </UiAppButton>
-          <UiAppButton variant="plain-destructive" size="sm" icon="lucide:trash-2" @click="$emit('delete')">
-            刪除這筆
-          </UiAppButton>
-        </span>
-      </div>
     </div>
   </div>
 </template>

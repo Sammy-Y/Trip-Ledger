@@ -41,45 +41,29 @@ const summary = computed(
 </script>
 
 <template>
-  <ScCard as="article" class="flex flex-col p-4" :aria-label="summary">
-    <!-- 誰給誰。付款方紅(應付)、收款方綠(應收),和下面每人淨額的顏色語意一致 -->
-    <div class="flex items-center gap-2">
-      <div class="flex min-w-0 flex-1 items-center gap-2.5">
-        <UiPersonAvatar :name="fromName" tone="debit" />
-        <div class="min-w-0">
-          <p class="truncate text-sm leading-tight font-medium">{{ fromName }}</p>
-          <p class="mt-1 text-xs leading-none text-muted-foreground">付款</p>
-        </div>
-      </div>
-
-      <Icon name="lucide:arrow-right" size="1rem" class="shrink-0 text-muted-foreground" aria-hidden="true" />
-
-      <div class="flex min-w-0 flex-1 items-center justify-end gap-2.5">
-        <div class="min-w-0 text-right">
-          <p class="truncate text-sm leading-tight font-medium">{{ toName }}</p>
-          <p class="mt-1 text-xs leading-none text-muted-foreground">收款</p>
-        </div>
-        <UiPersonAvatar :name="toName" tone="credit" />
-      </div>
-    </div>
-
-    <!-- 金額。右對齊 + .tnum(UiMoney 內建),卡片並排時數字才不會跳動 -->
-    <div class="mt-3.5 flex items-baseline justify-between gap-3 border-t pt-3.5">
-      <span class="text-xs text-muted-foreground">轉帳金額</span>
-      <UiMoney :minor="amountMinor" :currency="currency" size="lg" />
+  <!-- 放不下時按鈕換到下一行靠右(320 寬的七位數金額) -->
+  <article class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border bg-card px-4 py-3 lg:rounded-xl lg:px-3.5" :aria-label="summary">
+    <div class="min-w-0 flex-1 basis-32">
+      <p class="text-sm leading-snug break-words text-muted-foreground">
+        {{ fromName }}
+        <span aria-hidden="true">→</span><span class="sr-only">給</span>
+        {{ toName }}
+      </p>
+      <p class="tnum mt-0.5 text-xl leading-tight font-bold whitespace-nowrap">
+        {{ formatMoney(amountMinor, currency) }}
+      </p>
     </div>
 
     <!-- 列表裡每張卡都有一顆,所以用 outline,不搶主要動作 -->
     <UiAppButton
-      class="mt-3.5"
       variant="outline"
-      block
-      icon="lucide:check"
+      size="sm"
+      class="ml-auto min-h-11 shrink-0 text-primary"
       :loading="loading"
       :disabled="disabled"
       @click="emit('settle')"
     >
       標記已還款
     </UiAppButton>
-  </ScCard>
+  </article>
 </template>
