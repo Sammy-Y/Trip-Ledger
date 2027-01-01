@@ -12,7 +12,8 @@ const api = useApi();
 
 // 和 plan.vue 同一個 key 與選項,切頁不重抓
 const state = useAsyncData<Reservation[]>(
-  () => `reservations:${props.tripId}`,
+  // 不和「行程與預約」頁共用 key:共用的話從總覽點過去不會重抓
+  () => `upcoming:${props.tripId}`,
   () => api.get<Reservation[]>(`/api/trips/${encodeURIComponent(props.tripId)}/reservations`),
   { default: () => [], deep: false },
 );

@@ -219,7 +219,10 @@ const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; te
         type="button"
         :class="[CHIP, !potSelected && model[0]?.member_id === m.id
           ? 'border-primary bg-primary text-primary-foreground'
-          : 'border-input bg-card']"
+          : 'border-input bg-card',
+          // 長名字自己佔一行的話,手機第一屏會看不到最後面的公費
+          'max-md:max-w-40']"
+        :title="m.name"
         :aria-pressed="!potSelected && model[0]?.member_id === m.id"
         @click="pickSingle(m.id)"
       >

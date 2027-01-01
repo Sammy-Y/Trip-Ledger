@@ -29,7 +29,6 @@ const toast = useToast();
 const { trip, members, people, memberMap, memberName, fxDefaults, pot } = useTrip(tripId);
 
 const baseCurrency = computed(() => trip.value?.base_currency ?? 'TWD');
-const baseLabel = computed(() => CURRENCY_LABEL[baseCurrency.value] ?? baseCurrency.value);
 
 // 用 computed 而不是 getter,ref/computed 是 useHead 最沒有爭議的反應式寫法
 const pageTitle = computed(() => (trip.value?.name ? `${trip.value.name} — 支出` : '支出'));
@@ -847,7 +846,7 @@ async function confirmDelete(): Promise<void> {
                   <ul class="divide-y">
                     <li v-for="expense in group.items" :key="expense.id" class="py-0.5">
                       <ExpenseRow
-                        :expense="expense" :names="memberMap" :pot-id="pot?.id ?? null"
+                        :expense="expense" :names="memberMap"
                         :selected="hasDetailColumn && selected?.id === expense.id"
                         :round-seq="roundSeqOf(expense)"
                         @open="openDetail(expense)"
@@ -885,7 +884,7 @@ async function confirmDelete(): Promise<void> {
                     <ul class="divide-y">
                       <li v-for="expense in group.items" :key="expense.id" class="py-0.5">
                         <ExpenseRow
-                          :expense="expense" :names="memberMap" :pot-id="pot?.id ?? null"
+                          :expense="expense" :names="memberMap"
                           :selected="hasDetailColumn && selected?.id === expense.id"
                           :round-seq="roundSeqOf(expense)"
                           @open="openDetail(expense)"

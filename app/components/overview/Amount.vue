@@ -13,7 +13,7 @@ const parts = computed(() => props.text.match(/^([^\d]*)(\d.*)$/)?.slice(1).filt
 <template>
   <span :class="text.startsWith('-') && 'text-debit'">
     <template v-for="(part, i) in parts" :key="i">
-      <wbr v-if="i"><span class="inline-block whitespace-nowrap">{{ part }}</span>
+      <span class="inline-block whitespace-nowrap">{{ part }}</span>
     </template>
   </span>
 </template>

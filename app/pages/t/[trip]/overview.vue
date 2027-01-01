@@ -73,7 +73,7 @@ async function refreshAll() {
     sharedTrack.refresh({ dedupe: 'cancel' }),
     personalTrack.refresh({ dedupe: 'cancel' }),
     // 行程卡的請求在 <OverviewUpcoming> 裡;旅伴剛加的訂位也要按得出來
-    refreshNuxtData(`reservations:${tripId.value}`),
+    refreshNuxtData(`upcoming:${tripId.value}`),
   ]);
 }
 
@@ -364,7 +364,7 @@ const myTileAction = computed<{ to?: string; onClick?: () => void }>(() => {
         </UiStatTile>
         <UiStatTile
           v-else
-          :compact="isMobile" label="公費還剩"
+          :compact="isMobile" :label="isMobile ? '公費還剩' : `${pot.name}還剩`"
           :tone="potRows[0] && potRows[0].remainingMinor < 0 ? 'default' : 'credit'"
           v-bind="isMobile ? { onClick: () => (tab = 'pot') } : {}"
         >

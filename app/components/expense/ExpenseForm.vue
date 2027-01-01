@@ -552,6 +552,7 @@ const splitRow = computed<{ text: string; warn: boolean }>(() => {
     const ids = split.value.members;
     if (!ids.length) return { text: '還沒選誰要分攤', warn: true };
     if (ids.length === all) return { text: `全部 ${all} 人均分`, warn: false };
+    if (ids.length === 1) return { text: `只算${nameOf(ids[0]!)}一個人`, warn: false };
     return { text: `${ids.length} 人均分:${ids.map(nameOf).join('、')}`, warn: false };
   }
   if (amountMinor.value && splitDiffMinor.value !== 0) {
@@ -586,7 +587,7 @@ const summaryLines = computed<SummaryLine[]>(() => {
     const first = entries[0]?.[1];
     // 除不盡或指定金額時逐人列:寫「各分攤」就會有人對不上
     if (split.value.mode === 'equal' && first != null && entries.every(([, v]) => v === first)) {
-      out.push({ label: `${entries.length} 人各分攤`, value: money(first) });
+      out.push({ label: entries.length === 1 ? `${nameOf(entries[0]![0])} 分攤` : `${entries.length} 人各分攤`, value: money(first) });
     }
     else {
       for (const m of people.value) {

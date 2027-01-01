@@ -17,12 +17,12 @@ interface Row {
 
 const rows = computed<Row[]>(() => {
   const base = `/t/${tripId.value}`;
-  const count = members.value.length;
+  const count = members.value.filter((m) => !m.is_pot).length;
   return [
     { label: '行程與預約', sub: '熱門餐廳開放訂位前提醒你', icon: 'lucide:calendar-clock', to: `${base}/plan` },
     {
       label: '成員',
-      sub: !count ? '誰一起分帳' : `${count} 位${pot.value ? ',含公費' : ''}`,
+      sub: !count ? '誰一起分帳' : `${count} 位${pot.value ? ',另有公費' : ''}`,
       icon: 'lucide:users',
       to: `${base}/members`,
     },

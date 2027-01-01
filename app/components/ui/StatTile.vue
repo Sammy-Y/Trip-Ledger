@@ -6,12 +6,11 @@
  *     <template #sub>JP¥163,374 ＋ NT$2,000.50</template>
  *   </UiStatTile>
  *   <UiStatTile label="還沒結清" tone="warn" :to="`/t/${id}/settle`">6 筆轉帳</UiStatTile>
- *   <UiStatTile compact label="公費剩" tone="credit" value="JP¥73,040"
- *     :selected="tab === 'pot'" @click="tab = 'pot'" />
+ *   <UiStatTile compact label="公費剩" tone="credit" value="JP¥73,040" @click="tab = 'pot'" />
  *
  * 給 to 是連結、綁 @click 是按鈕,都沒有就是一塊 <div>。
  *
- * 數字放不下時:金額用 value 傳(幣別符號和數字之間可以換行),還放不下再自動縮小字級。
+ * 數字放不下時:先縮小字級維持一行;縮到下限還不夠,才在幣別符號和數字之間換行。
  * 放 slot 的話只放純文字,自帶字級的元件(UiMoney)縮不了。
  */
 const props = withDefaults(defineProps<{
@@ -22,19 +21,16 @@ const props = withDefaults(defineProps<{
   to?: string;
   /** 手機三格並排用的小號 */
   compact?: boolean;
-  /** 當分頁切換用時,標出目前選中的那格 */
-  selected?: boolean;
 }>(), {
   value: undefined,
   tone: 'default',
   to: undefined,
   compact: false,
-  selected: undefined,
 });
 
 const NuxtLinkComponent = resolveComponent('NuxtLink');
 
-/** 「JP¥1,234,567」拆成符號和數字兩段,中間允許換行 */
+/** 「JP¥1,234,567」拆成符號和數字兩段:各自不斷行,換行只會發生在中間 */
 const parts = computed(() => props.value?.match(/^([^\d]*)(\d.*)$/)?.slice(1).filter(Boolean)
   ?? (props.value ? [props.value] : []));
 
@@ -56,16 +52,23 @@ const MUTED_CLASS = {
 const MIN_REM = 0.75;
 const box = ref<HTMLElement>();
 
-/** 先還原成 class 給的字級,超出寬度才按比例縮 */
+/** 先還原成 class 給的字級、排成一行來量,超出寬度才按比例縮 */
 function fit(): void {
   const el = box.value;
   if (!el) return;
   el.style.fontSize = '';
-  const { clientWidth, scrollWidth } = el;
-  if (clientWidth && scrollWidth > clientWidth) {
-    const base = Number.parseFloat(getComputedStyle(el).fontSize);
-    const min = MIN_REM * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-    el.style.fontSize = `${Math.max(min, Math.floor((base * clientWidth * 10) / scrollWidth) / 10)}px`;
+  const base = Number.parseFloat(getComputedStyle(el).fontSize);
+  const min = MIN_REM * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  // nowrap 放不進下限時換成可以斷行再量一次
+  for (const wrap of ['nowrap', '']) {
+    el.style.whiteSpace = wrap;
+    const { clientWidth, scrollWidth } = el;
+    if (!clientWidth || scrollWidth <= clientWidth) return;
+    const size = Math.floor((base * clientWidth * 10) / scrollWidth) / 10;
+    if (size >= min || !wrap) {
+      el.style.fontSize = `${Math.max(min, size)}px`;
+      return;
+    }
   }
 }
 
@@ -80,13 +83,11 @@ onMounted(() => document.fonts?.ready.then(fit));
     :is="to ? NuxtLinkComponent : $attrs.onClick ? 'button' : 'div'"
     :to="to"
     :type="!to && $attrs.onClick ? 'button' : undefined"
-    :aria-pressed="!to && $attrs.onClick ? selected : undefined"
     class="flex min-h-11 min-w-0 flex-col items-stretch justify-start rounded-2xl border text-left outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
     :class="[
       TONE_CLASS[tone],
       compact ? 'gap-1 px-2 py-3' : 'gap-1.5 p-4 md:px-5 md:py-4.5',
       (to || $attrs.onClick) && 'cursor-pointer transition active:scale-[0.98] motion-reduce:transition-none',
-      selected && 'border-primary ring-1 ring-primary',
     ]"
   >
     <span class="block leading-snug break-words" :class="[MUTED_CLASS[tone], compact ? 'text-xs' : 'text-[0.8125rem]']">
@@ -99,7 +100,7 @@ onMounted(() => document.fonts?.ready.then(fit));
     >
       <slot>
         <template v-for="(part, i) in parts" :key="i">
-          <wbr v-if="i"><span class="inline-block whitespace-nowrap">{{ part }}</span>
+          <span class="inline-block whitespace-nowrap">{{ part }}</span>
         </template>
       </slot>
     </span>

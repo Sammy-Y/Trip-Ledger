@@ -12,8 +12,6 @@ const props = withDefaults(defineProps<{
   expense: Expense;
   /** member_id -> 名字。由 useTrip 的 memberMap 傳進來,不要每列自己查 API */
   names: Map<string, string>;
-  /** 公費的 member_id。這趟沒設公費時是 null */
-  potId?: string | null;
   /** 右欄正在看的那一筆 */
   selected?: boolean;
   /**
@@ -22,7 +20,6 @@ const props = withDefaults(defineProps<{
    */
   roundSeq?: number | null;
 }>(), {
-  potId: null,
   selected: false,
   roundSeq: null,
 });
@@ -36,8 +33,7 @@ const payerText = computed(() => {
   const list = props.expense.payers ?? [];
   if (!list.length) return '未記付款人';
   if (list.length > 1) return `${list.length} 人墊付`;
-  const id = list[0]!.member_id;
-  return id === props.potId ? '公費付' : `${props.names.get(id) ?? '未知成員'} 付`;
+  return `${props.names.get(list[0]!.member_id) ?? '未知成員'} 付`;
 });
 
 /** spent_at 是 'YYYY-MM-DD',直接切字串,不經過 Date 免掉時區偏移 */

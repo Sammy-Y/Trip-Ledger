@@ -15,14 +15,11 @@
  */
 withDefaults(defineProps<{
   title?: string;
-  /** 標題層級 */
-  as?: 'h2' | 'h3';
   /** 吃掉欄裡剩下的高度,讓各欄底部對齊 */
   grow?: boolean;
   tone?: 'default' | 'primary-soft' | 'warn';
 }>(), {
   title: undefined,
-  as: 'h2',
   grow: false,
   tone: 'default',
 });
@@ -40,7 +37,7 @@ const TONE_CLASS = {
     :class="[TONE_CLASS[tone], grow && 'flex-1']"
   >
     <div v-if="title || $slots.meta || $slots.action" class="flex min-w-0 items-center justify-between gap-3">
-      <component :is="as" v-if="title" class="min-w-0 text-base leading-snug font-bold break-words">{{ title }}</component>
+      <h2 v-if="title" class="min-w-0 text-base leading-snug font-bold break-words">{{ title }}</h2>
       <!-- 按鈕的高度用負邊距收掉,有沒有動作的卡片標題列才一樣高 -->
       <div class="ml-auto flex shrink-0 items-center gap-2">
         <span v-if="$slots.meta" class="text-xs text-muted-foreground"><slot name="meta" /></span>

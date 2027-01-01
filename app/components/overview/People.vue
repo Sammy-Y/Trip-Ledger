@@ -40,7 +40,7 @@ const currencyName = (code: string) => CURRENCY_LABEL[code] ?? code;
 
     <p v-if="!members.length" class="text-sm leading-relaxed text-muted-foreground">
       這趟還沒有成員。
-      <NuxtLink :to="`/t/${tripId}/members`" class="inline-flex min-h-11 items-center font-semibold text-primary">
+      <NuxtLink :to="`/t/${tripId}/members`" class="inline-flex min-h-11 min-w-11 items-center font-semibold text-primary">
         去加人
       </NuxtLink>
     </p>

@@ -79,11 +79,13 @@ const groupChips = computed<string[][]>(() => {
 });
 
 /**
- * 公費剩餘與我的現金都從 balance 取(和總覽、結算同一個 key)。
+ * 公費剩餘與我的現金都從 balance 取。
+ * key 刻意不和總覽、結算共用:換頁時新頁先掛載、舊頁後卸載,同一個 key 還有人用就不會重抓,
+ * 旅伴剛記的帳會讓總覽停在舊餘額(支出清單卻是新的)。
  * 記完一筆會重抓;公費另外先在本地扣掉,重抓回來之前數字就是對的。
  */
 const balanceState = useAsyncData<Balance | null>(
-  () => `balance:${tripId.value}`,
+  () => `entry-balance:${tripId.value}`,
   () => api.get<Balance>(`/api/trips/${encodeURIComponent(tripId.value)}/balance`),
   { default: () => null, deep: false, dedupe: 'defer' },
 );

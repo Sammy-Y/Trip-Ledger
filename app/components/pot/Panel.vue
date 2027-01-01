@@ -135,7 +135,7 @@ function contributionSummary(r: PotCurrency): string {
   <UiPanel v-else title="還沒有設公費">
     <p class="text-sm leading-relaxed text-muted-foreground">
       大家先各拿一筆錢出來放公費、吃飯門票直接從公費付的話,在「成員」頁建立公費,
-      之後記帳勾一下就會自動均分,這裡也會算出還剩多少、誰出了多少。
+      之後記帳時在「誰付的錢」點公費就會自動均分,這裡也會算出還剩多少、誰出了多少。
     </p>
     <UiAppButton variant="outline" class="self-start" icon="lucide:users" :to="`/t/${tripId}/members`">
       去建立公費

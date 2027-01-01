@@ -231,7 +231,7 @@ const createdText = computed(() => {
       <!-- ── 誰墊的錢 ── -->
       <section>
         <UiSectionHeader
-          as="h4" size="xs" icon="lucide:wallet" title="誰付的錢" class="mb-1.5"
+          as="h3" size="xs" icon="lucide:wallet" title="誰付的錢" class="mb-1.5"
           :count="payerLines.length > 1 ? `${payerLines.length} 人` : undefined"
         />
 
@@ -260,7 +260,7 @@ const createdText = computed(() => {
       -->
       <section>
         <UiSectionHeader
-          as="h4" size="xs" class="mb-1.5"
+          as="h3" size="xs" class="mb-1.5"
           :icon="paidByPot ? 'lucide:piggy-bank' : (isPersonal ? 'lucide:user' : 'lucide:users')"
           :title="paidByPot ? '怎麼算的' : (isPersonal ? '記在誰身上' : '誰要分攤')"
           :count="!paidByPot && !isPersonal && shareLines.length ? `${shareLines.length} 人` : undefined"
@@ -317,7 +317,7 @@ const createdText = computed(() => {
 
     <!-- ── 匯率:可稽核的關鍵。哪一天、哪裡來的、有沒有加價差 ── -->
     <section v-if="!isBaseCurrency" class="mt-4 border-t pt-3">
-      <UiSectionHeader as="h4" size="xs" icon="lucide:arrow-right-left" title="換算匯率" class="mb-1.5">
+      <UiSectionHeader as="h3" size="xs" icon="lucide:arrow-right-left" title="換算匯率" class="mb-1.5">
         <template v-if="overrideRate != null || isApproximateSource" #action>
           <ScBadge variant="neutral">{{ overrideRate != null ? '手動指定' : '近似' }}</ScBadge>
         </template>
@@ -368,7 +368,7 @@ const createdText = computed(() => {
 
     <!-- ── 備註 ── -->
     <section v-if="expense.note" class="mt-4">
-      <UiSectionHeader as="h4" size="xs" icon="lucide:message-square-text" title="備註" class="mb-1.5" />
+      <UiSectionHeader as="h3" size="xs" icon="lucide:message-square-text" title="備註" class="mb-1.5" />
       <p class="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">{{ expense.note }}</p>
     </section>
 
