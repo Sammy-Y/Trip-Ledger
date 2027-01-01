@@ -132,7 +132,7 @@ interface NetRow {
   isPot: boolean;
 }
 
-/** 應收多的排前面,和結算頁的「每人淨額」同一個順序 */
+/** 應收多的排前面,和結算頁「每個人現在的狀況」同一個順序 */
 const netRows = computed<NetRow[]>(() => [...(props.detail?.nets ?? [])]
   .sort((a, b) => b.netMinor - a.netMinor)
   .map((n, i) => ({

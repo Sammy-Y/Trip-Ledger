@@ -37,8 +37,8 @@ const emit = defineEmits<{
   retry: [];
 }>();
 
-/** 取消按錯的還款是常用動作,預設就列出來 */
-const open = ref(true);
+/** 次要的紀錄,收著只露筆數,不和轉帳清單搶版面 */
+const open = ref(false);
 
 /** settled_at 是 UTC 但沒有 Z,不補的話會被當成當地時間 */
 function dayText(raw: string): string {

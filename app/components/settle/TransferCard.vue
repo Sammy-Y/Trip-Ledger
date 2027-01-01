@@ -2,7 +2,7 @@
 import { formatMoney } from '~~/shared/money';
 
 /**
- * 一筆轉帳建議:「民 → 喧 ¥4,415」。自動註冊名稱是 <SettleTransferCard>
+ * 轉帳清單裡的一列:「民 → 喧 ¥4,415」。自動註冊名稱是 <SettleTransferCard>
  * (元件放在 components/settle/ 底下,Nuxt 會加路徑前綴)。
  *
  * 刻意只收「名字」而不是 member_id:轉 id → 名字是 useTrip 的責任,
@@ -42,7 +42,7 @@ const summary = computed(
 
 <template>
   <!-- 放不下時按鈕換到下一行靠右(320 寬的七位數金額) -->
-  <article class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border bg-card px-4 py-3 lg:rounded-xl lg:px-3.5" :aria-label="summary">
+  <article class="flex flex-wrap items-center gap-x-3 gap-y-2 py-3" :aria-label="summary">
     <div class="min-w-0 flex-1 basis-32">
       <p class="text-sm leading-snug break-words text-muted-foreground">
         {{ fromName }}
@@ -54,7 +54,7 @@ const summary = computed(
       </p>
     </div>
 
-    <!-- 列表裡每張卡都有一顆,所以用 outline,不搶主要動作 -->
+    <!-- 清單裡每一列都有一顆,所以用 outline,不搶主要動作 -->
     <UiAppButton
       variant="outline"
       size="sm"
