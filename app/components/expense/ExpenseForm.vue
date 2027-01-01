@@ -250,7 +250,7 @@ const problems = computed(() => {
     // 均分看勾選名單;指定金額要有總額才知道誰算有分到。
     const equal = split.value.mode === 'equal';
     if (equal && !split.value.members.length) out.push('請選擇分攤的人');
-    else if (amountMinor.value > 0) {
+    else if (amountMinor.value !== 0) {
       if (!Object.keys(splitPreview.value).length) out.push('請選擇分攤的人');
       else if (splitDiffMinor.value !== 0) out.push('分攤金額合計與支出金額不符');
     }
@@ -358,6 +358,10 @@ const amountStep = computed(() => (EXPONENT[currency.value] === 0 ? '1' : '0.01'
 /** 0 與負數不是匯率:不拿去試算,也擋下送出 */
 const hasOverride = computed(() => isForeign.value && fxOverride.value != null && fxOverride.value > 0);
 const fxInvalid = computed(() => isForeign.value && fxOverride.value != null && fxOverride.value <= 0);
+// 送出被這一格擋住時要看得到它:填錯期間不讓收起來,改對之後收不收由使用者決定
+watch([fxInvalid, showAdvanced], ([invalid, open]) => {
+  if (invalid && !open) showAdvanced.value = true;
+}, { immediate: true });
 const currencyOptions = CURRENCIES.map((c) => ({ value: c, label: `${CURRENCY_LABEL[c] ?? c} (${c})` }));
 const amountId = useId();
 
@@ -697,19 +701,14 @@ function revealFocused(event: KeyboardEvent): void {
         placeholder="例如:3/8 吃飯" />
 
       <UiFieldGroup label="分類">
-        <div v-if="categories?.length" class="mb-2 flex flex-wrap gap-2" role="group" aria-label="常用分類">
-          <UiAppButton
-            v-for="c in categories"
-            :key="c"
-            size="sm"
-            class="max-w-full rounded-full"
-            :variant="category === c ? 'primary' : 'outline'"
-            :aria-pressed="category === c"
-            @click="category = category === c ? '' : c"
-          >
-            {{ c }}
-          </UiAppButton>
-        </div>
+        <UiQuickChips
+          v-if="categories?.length"
+          class="mb-2"
+          aria-label="常用分類"
+          :options="categories.map((c) => ({ value: c, label: c }))"
+          :selected="category"
+          @pick="(v) => (category = category === v ? '' : v)"
+        />
         <UiAppField v-model="category" aria-label="分類" placeholder="餐飲 / 交通 / 購物(選填)" />
       </UiFieldGroup>
     </ScCard>

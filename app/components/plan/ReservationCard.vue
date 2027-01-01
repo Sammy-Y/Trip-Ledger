@@ -39,7 +39,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   /** 打勾「我訂到了」—— 父層會打開填訂位時間的面板 */
   book: [];
-  /** 編輯(改訂位時間 / 名字 / 人數) */
+  /** 改訂位(已訂到)或編輯(待訂):時間 / 名字 / 人數 / 備註 */
   edit: [];
   /** 標成已取消 */
   cancel: [];
@@ -175,13 +175,18 @@ const bookedAltTime = computed(() => {
   return `${props.altZoneLabel} ${sameDay ? alt.time : `${alt.date} ${alt.time}`}`;
 });
 
+/** 待訂的也可能有訂位時間(想訂的,或改回待訂留下的):不能寫得像已經訂到 */
+const tentative = computed(() => props.reservation.status === 'pending');
+/** 有一餐確定了(或取消前訂過),開放時間才退成小字 */
+const mealSet = computed(() => !tentative.value && bookedMs.value !== null);
+
 /** 已訂到但沒填是哪一餐 —— 這筆資料等於沒用,要提示補上 */
 const bookedMissingTime = computed(() =>
   props.reservation.status === 'booked' && bookedMs.value === null);
 
 /** 訂位時間已經過了(飯已經吃完了) */
 const bookedPast = computed(() =>
-  bookedMs.value !== null && bookedMs.value < props.now);
+  mealSet.value && bookedMs.value! < props.now);
 
 const partyText = computed(() => {
   const n = props.reservation.party_size;
@@ -236,7 +241,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
         <!-- 訂位資訊:訂到之後,「訂到哪一餐」比「什麼時候開放」重要,所以排前面 -->
         <p v-if="bookedTime" class="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-          <span class="shrink-0 text-xs font-semibold">訂位</span>
+          <span class="shrink-0 text-xs font-semibold">{{ tentative ? '想訂' : '訂位' }}</span>
           <span class="tnum whitespace-nowrap font-semibold text-foreground">{{ bookedTime }}</span>
           <span class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
           <span v-if="bookedAltTime" class="tnum text-xs text-muted-foreground">· {{ bookedAltTime }}</span>
@@ -260,14 +265,14 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
         <p
           v-if="primaryTime"
           class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
-          :class="bookedTime ? 'text-xs' : 'text-sm'"
+          :class="mealSet ? 'text-xs' : 'text-sm'"
         >
           <span class="shrink-0 text-xs text-muted-foreground">開放</span>
-          <span class="tnum whitespace-nowrap text-foreground" :class="bookedTime ? '' : 'font-medium'">{{ primaryTime }}</span>
-          <span v-if="!bookedTime" class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
-          <span v-if="altTime && !bookedTime" class="tnum text-xs text-muted-foreground">· {{ altTime }}</span>
+          <span class="tnum whitespace-nowrap text-foreground" :class="mealSet ? '' : 'font-medium'">{{ primaryTime }}</span>
+          <span v-if="!mealSet" class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
+          <span v-if="altTime && !mealSet" class="tnum text-xs text-muted-foreground">· {{ altTime }}</span>
         </p>
-        <p v-else-if="!bookedTime" class="mt-1 text-sm text-muted-foreground">
+        <p v-else-if="!mealSet" class="mt-1 text-sm text-muted-foreground">
           還沒填開放時間
         </p>
       </div>
@@ -278,35 +283,27 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
       </ScBadge>
     </div>
 
-    <p
-      v-if="state === 'open'"
-      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-warn"
-    >
-      <Icon name="lucide:triangle-alert" size="13" class="mt-0.5 shrink-0" />
-      <span>開放時間已經過了,狀態還是「待訂」。訂到了或放棄了,記得回來確認一下。</span>
-    </p>
+    <UiNotice v-if="state === 'open'" variant="inline" tone="warn" class="mt-2">
+      開放時間已經過了,狀態還是「待訂」。訂到了或放棄了,記得回來確認一下。
+    </UiNotice>
 
-    <p
-      v-if="bookedMissingTime"
-      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-warn"
-    >
-      <Icon name="lucide:calendar-off" size="13" class="mt-0.5 shrink-0" />
-      <span>標成已訂到,但沒填訂到哪一餐。按「改訂位」補上時間。</span>
-    </p>
+    <UiNotice v-if="bookedMissingTime" variant="inline" tone="warn" icon="lucide:calendar-off" class="mt-2">
+      標成已訂到,但沒填訂到哪一餐。按「改訂位」補上時間。
+    </UiNotice>
 
-    <p
-      v-else-if="bookedPast"
-      class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground"
-    >
-      <Icon name="lucide:check" size="13" class="mt-0.5 shrink-0" />
-      <span>這一餐已經過了。</span>
-    </p>
+    <UiNotice v-else-if="bookedPast" variant="inline" tone="neutral" icon="lucide:check" class="mt-2">
+      這一餐已經過了。
+    </UiNotice>
 
     <p v-if="reservation.note" class="mt-2 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
       {{ reservation.note }}
     </p>
 
-    <div class="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+    <!-- 後端只提醒待訂的;三樣都沒有就整列不畫,免得留白 -->
+    <div
+      v-if="reservation.url || tentative || remindedAt"
+      class="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5"
+    >
       <a
         v-if="reservation.url"
         :href="reservation.url"
@@ -319,7 +316,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
         <span class="max-w-[12rem] truncate">{{ linkLabel }}</span>
       </a>
 
-      <span class="inline-flex items-center gap-1 text-xs text-muted-foreground">
+      <span v-if="tentative" class="inline-flex items-center gap-1 text-xs text-muted-foreground">
         <Icon name="lucide:bell" size="13" class="shrink-0" />
         {{ remindText }}
       </span>

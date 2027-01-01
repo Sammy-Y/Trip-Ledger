@@ -3,7 +3,9 @@ import type { ComputedRef, Ref } from 'vue';
 import type {
   Balance, Net, RoundPreview, RoundPreviewBlock, SettlementRound, Transfer,
 } from '~~/shared/types';
+import type { TripPayload } from '~/composables/useTrip';
 import { CURRENCY_LABEL, formatMoney } from '~~/shared/money';
+import { recordedTransfers, roundFingerprint } from '~/lib/confirm-snapshot';
 import { transferText } from '~/lib/transfer-text';
 
 /**
@@ -68,7 +70,9 @@ const tripId = useTripId();
 const api = useApi();
 // people = 扣掉公費的真人。這一頁的兩張表都只講真人 —— 公費不是人,
 // 「他這趟花了多少」「他應收應付多少」套在它身上都沒有意義。
-const { people, memberName, memberMap, pot } = useTrip(tripId);
+const { trip: tripInfo, people, memberName, memberMap, pot, refresh: refreshTrip } = useTrip(tripId);
+/** useTrip 底下那份快取。重抓失敗時要靠它把名單放回去(見 reloadTrip) */
+const { data: tripData } = useNuxtData<TripPayload | null>(`trip:${tripId.value}`);
 
 /** 公費的 member_id。這趟沒設公費時是 null。 */
 const potId = computed<string | null>(() => pot.value?.id ?? null);
@@ -261,16 +265,36 @@ function toggleRound(id: string): void {
   openRoundId.value = openRoundId.value === id ? null : id;
 }
 
+/**
+ * 成員名單也要重抓:別人剛加的成員會出現在新的帳裡。
+ * useAsyncData 失敗時會把資料清掉,放回原本那份,名單和標頭才不會變空。
+ */
+async function reloadTrip(): Promise<void> {
+  const before = tripData.value;
+  await refreshTrip();
+  // 不能拿 tripData 自己判斷:它讀不到值時會退回上次成功的那份,看起來永遠不是空的
+  if (!tripInfo.value) tripData.value = before;
+}
+
+/** 換旅程時整頁重新掛載、這裡的 tripId 不會變,要靠卸載判斷「已經離開」 */
+let alive = true;
+onBeforeUnmount(() => { alive = false; });
+
 const refreshing = ref(false);
 /**
- * 任何寫入之後都要重抓**全部五份**。
+ * 任何寫入之後都要重抓**全部六份**。
  *
  * 少抓一份就會出現「畫面上還是舊的」而使用者照著舊畫面再按一次 ——
  * 結算和標記還款都是寫真實金錢的操作,重複寫入就是重複要錢。
  */
 async function reload(): Promise<void> {
+  // 離開後才發出的重抓會留下一份沒人更新的快取,回到這頁時被當成新的
+  if (!alive) return;
   refreshing.value = true;
   try {
+    // 名單先到,新的數字畫出來時才不會出現「未知成員」
+    await reloadTrip();
+    if (!alive) return;
     // 'cancel':標記還款後一定要拿到重算過的結果,不能沿用可能在路上的舊請求
     await Promise.all([
       balanceState.refresh({ dedupe: 'cancel' }),
@@ -359,9 +383,6 @@ const sections = computed<CurrencySection[]>(() => {
     return a.localeCompare(c);
   });
 
-  const touchesPot = (t: Transfer) => !!potId.value
-    && (t.from === potId.value || t.to === potId.value);
-
   return codes.map((code) => {
     const bucket = b.by_currency[code]!;
     /*
@@ -379,10 +400,8 @@ const sections = computed<CurrencySection[]>(() => {
       所以 minCashFlow 根本生不出碰到它的腿 —— deferred 恆為空。
       這兩個欄位留著當**防線**:萬一哪天公費重新進了淨額,它的腿會落進 deferred
       而不是被寫成真的轉帳(那等於第一晚就把信封清空,而那筆錢明天還要用)。
-      server 的 balance 已經直接給 recorded;萬一是舊版沒有這個欄位,
-      就用 potId 自己濾一次,不要退回「全部都能按」。
     */
-    const recorded = bucket.recorded ?? (bucket.transfers ?? []).filter(t => !touchesPot(t));
+    const recorded = recordedTransfers(bucket, potId.value);
 
     return {
       code,
@@ -500,6 +519,136 @@ const showTotals = computed(
     && (grandTotals.value.total !== 0 || grandTotals.value.unconverted > 0),
 );
 
+// ── 會寫錢的確認框(標記已還款、結算這一輪共用) ───────────────
+/**
+ * 框裡的金額是打開當下的快照,而 server 核對不了金額
+ * (rounds 的 expect 只比筆數;settlements 只擋超過上限,同一筆可能記兩次)。所以:
+ *   舊資料或重抓中       確認鈕停用,原因寫在框內(頁面上的提示被框蓋住)
+ *   框開著時帳變了       換成新的數字,要再按一次
+ *   按下確認、POST 之前  再抓一次比對;不同或抓不到就不送
+ * ⚠️ 比對完到 server 寫入之間仍有極短空窗,要根除得讓後端核對金額。
+ */
+type Verdict = 'same' | 'changed' | 'gone';
+
+function warnLeft(): void {
+  toast.warn('已經離開結算頁,剛才那筆還沒有送出。');
+}
+
+const reloading = computed(() => refreshing.value
+  || balanceState.status.value === 'pending'
+  || previewState.status.value === 'pending');
+
+function useMoneyConfirm<T>(o: {
+  open: Ref<boolean>;
+  sending: Ref<boolean>;
+  error: Ref<string | null>;
+  stale: () => boolean;
+  /** 頁面上最新一次抓成功的資料 */
+  latest: () => T | null;
+  fetchLatest: () => Promise<T>;
+  /** 拿 fresh 和快照比,不同就順手更新快照 */
+  apply: (fresh: T) => Verdict;
+  goneMessage: string;
+  post: () => Promise<void>;
+}) {
+  const changed = ref(false);
+  const checkError = ref<string | null>(null);
+  /** 數字剛換掉的那一瞬間不收點擊:連點的第二下會把還沒看到的金額送出去 */
+  const holding = ref(false);
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const disabled = computed(() => o.stale() || reloading.value || holding.value);
+
+  const notes = computed<string[]>(() => {
+    // 送出中與關閉動畫期間不寫,成功後的 reload 會讓提示閃一下
+    if (!o.open.value || o.sending.value) return [];
+    const out: string[] = [];
+    if (changed.value) out.push('剛剛有人改了帳,金額已更新,請再確認一次。');
+    if (reloading.value) out.push('正在重新載入最新的帳,載入完才能確認。');
+    else if (o.stale()) out.push('最新的帳沒有載入成功,這裡的金額可能是舊的,重新載入成功之前不能確認。');
+    if (checkError.value) out.push(checkError.value);
+    return out;
+  });
+
+  function reset(): void {
+    changed.value = false;
+    checkError.value = null;
+    holding.value = false;
+    o.error.value = null;
+  }
+
+  function sync(fresh: T): Verdict {
+    const verdict = o.apply(fresh);
+    if (verdict === 'changed') {
+      changed.value = true;
+      o.error.value = null;
+      holding.value = true;
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => { holding.value = false; }, 800);
+    }
+    else if (verdict === 'gone') {
+      // 先關面板:toast 在面板底下看不到
+      o.open.value = false;
+      toast.warn(o.goneMessage);
+    }
+    return verdict;
+  }
+
+  watch(o.latest, (fresh) => {
+    if (fresh && o.open.value && !o.sending.value) sync(fresh);
+  });
+
+  async function confirm(): Promise<void> {
+    // 鍵盤 Enter 也走這裡,不能只靠按鈕的 disabled
+    if (!o.open.value || o.sending.value || disabled.value) return;
+    o.sending.value = true;
+    o.error.value = null;
+    checkError.value = null;
+    try {
+      let fresh: T;
+      try {
+        fresh = await o.fetchLatest();
+      }
+      catch (e) {
+        if (!alive) warnLeft();
+        else checkError.value = `送出前沒辦法確認最新的金額,所以還沒有送出,請再按一次。原因:${api.errorMessage(e)}`;
+        return;
+      }
+      // 等待期間離開了結算頁就不送
+      if (!alive) {
+        warnLeft();
+        return;
+      }
+      if (sync(fresh) !== 'same') {
+        // 不 await:sending 要先放掉,之後抓回來的資料才會再比一次
+        void reload();
+        return;
+      }
+      await o.post();
+    }
+    catch (e) {
+      // 錯誤留在面板裡(尤其 409),使用者可以直接再試,不要丟回頁面
+      o.error.value = (e as Error).message;
+    }
+    finally {
+      o.sending.value = false;
+    }
+  }
+
+  return reactive({ disabled, notes, reset, confirm });
+}
+
+/**
+ * 面板捲到下面時,框內的提示出現或換了內容要捲回來讓人看到。
+ * 只看文字:在框裡打字之類的重繪不可以把面板捲走。
+ */
+function useRevealNotes(refName: string, gate: { notes: string[] }): void {
+  const el = useTemplateRef<HTMLElement>(refName);
+  watch(() => gate.notes.join('\n'), (text) => {
+    if (text) el.value?.scrollIntoView({ block: 'nearest' });
+  }, { flush: 'post' });
+}
+
 // ── 標記已還款 ────────────────────────────────────────────────
 interface PendingSettle {
   key: string;
@@ -526,16 +675,30 @@ function askSettle(section: CurrencySection, t: TransferRow): void {
     currency: section.code,
     amountMinor: t.amountMinor,
   };
-  postError.value = null;
+  settleGate.reset();
   confirmOpen.value = true;
 }
 
-async function confirmSettle(): Promise<void> {
-  const t = pending.value;
-  if (!t || posting.value) return;
-  posting.value = true;
-  postError.value = null;
-  try {
+const settleGate = useMoneyConfirm<Balance>({
+  open: confirmOpen,
+  sending: posting,
+  error: postError,
+  stale: () => balanceStale.value,
+  latest: () => balance.value,
+  fetchLatest: () => api.get<Balance>(`/api/trips/${encodeURIComponent(tripId.value)}/balance`),
+  apply(fresh) {
+    const t = pending.value;
+    if (!t) return 'gone';
+    const now = recordedTransfers(fresh.by_currency[t.currency], potId.value)
+      .find(x => x.from === t.from && x.to === t.to);
+    if (!now) return 'gone';
+    if (now.amountMinor === t.amountMinor) return 'same';
+    pending.value = { ...t, amountMinor: now.amountMinor };
+    return 'changed';
+  },
+  goneMessage: '這筆剛剛已經有人記了(或帳有變動,建議裡沒有這一筆了),沒有送出。',
+  async post() {
+    const t = pending.value!;
     // 這支收的是 amount_minor(最小單位整數),和新增支出的人類單位 amount 不同。
     // 原封不動把 balance 給的數字送回去,才不會差一分錢讓餘額永遠歸不了零。
     await api.post(`/api/trips/${encodeURIComponent(tripId.value)}/settlements`, {
@@ -547,15 +710,8 @@ async function confirmSettle(): Promise<void> {
     confirmOpen.value = false;
     toast.success(`已記下還款:${t.fromName} → ${t.toName} ${formatMoney(t.amountMinor, t.currency)}`);
     await reload();
-  }
-  catch (e) {
-    // 錯誤留在面板裡,使用者可以直接再試一次,不用重新找那張卡
-    postError.value = (e as Error).message;
-  }
-  finally {
-    posting.value = false;
-  }
-}
+  },
+});
 
 // ── 關閉一次結算回合 ──────────────────────────────────────────
 /**
@@ -578,7 +734,7 @@ function askClose(block: RoundPreviewBlock | null): void {
   if (!block) return;
   closeTarget.value = block;
   closeLabel.value = '';
-  closeError.value = null;
+  closeGate.reset();
   closeOpen.value = true;
 }
 
@@ -591,12 +747,26 @@ const closeCurrencyLabel = computed(() => {
   return CURRENCY_LABEL[code] ?? code;
 });
 
-async function confirmClose(): Promise<void> {
-  const b = closeTarget.value;
-  if (!b || closing.value) return;
-  closing.value = true;
-  closeError.value = null;
-  try {
+const closeGate = useMoneyConfirm<RoundPreview>({
+  open: closeOpen,
+  sending: closing,
+  error: closeError,
+  stale: () => closeStale.value,
+  latest: () => preview.value,
+  fetchLatest: () => api.get<RoundPreview>(
+    `/api/trips/${encodeURIComponent(tripId.value)}/rounds/preview`,
+  ),
+  apply(fresh) {
+    const shown = closeTarget.value;
+    const now = fresh.blocks.find(x => x.currency === shown?.currency);
+    if (!shown || !now || (!now.item_count && !(now.recorded ?? []).length)) return 'gone';
+    if (roundFingerprint(now) === roundFingerprint(shown)) return 'same';
+    closeTarget.value = now;
+    return 'changed';
+  },
+  goneMessage: '這一輪剛剛已經有人結算了(或帳有變動,沒有東西可結了),沒有送出。',
+  async post() {
+    const b = closeTarget.value!;
     /*
       expect 是「我看到的畫面長這樣」的指紋。兩個人同時操作時,
       server 會拿它跟現況核對,不一致就回 409 叫我們重新整理 ——
@@ -626,15 +796,11 @@ async function confirmClose(): Promise<void> {
     // 剛結完的那一輪自動展開,使用者馬上看得到「記下了什麼」
     if (res?.id) openRoundId.value = res.id;
     await reload();
-  }
-  catch (e) {
-    // 錯誤留在面板裡(尤其 409「請重新整理再結算」),不要把使用者丟回頁面
-    closeError.value = (e as Error).message;
-  }
-  finally {
-    closing.value = false;
-  }
-}
+  },
+});
+
+useRevealNotes('settleNotice', settleGate);
+useRevealNotes('closeNotice', closeGate);
 
 // ── 撤銷一次結算回合 ──────────────────────────────────────────
 /**
@@ -816,8 +982,8 @@ function sectionStatus(s: CurrencySection): string {
     <template v-else-if="balance">
       <!-- refresh 失敗時舊數字還在畫面上,要講清楚「這不是最新的」 -->
       <UiNotice v-if="loadError" variant="inline" tone="warn">
-        重新計算失敗({{ loadError }})。下面顯示的是上一次算出來的結果;
-        重新計算成功之前,不能標記已還款或結算。
+        重新計算失敗,下面顯示的是上一次算出來的結果;
+        重新計算成功之前,不能標記已還款或結算。原因:{{ loadError }}
       </UiNotice>
 
       <!-- ───────── 總覽 ───────── -->
@@ -879,7 +1045,14 @@ function sectionStatus(s: CurrencySection): string {
         <div class="flex flex-wrap items-center justify-between gap-x-3">
           <UiSectionHeader as="h3" class="min-w-40 flex-1" :title="`【${s.label}】`" :description="sectionStatus(s)" />
           <div v-if="s.transfers.length" class="ml-auto flex">
-            <UiAppButton variant="plain" size="sm" icon="lucide:copy" class="px-2" @click="copyList(s)">
+            <UiAppButton
+              variant="plain"
+              size="sm"
+              icon="lucide:copy"
+              class="px-2"
+              :disabled="balanceStale"
+              @click="copyList(s)"
+            >
               複製清單
             </UiAppButton>
             <UiAppButton
@@ -888,6 +1061,7 @@ function sectionStatus(s: CurrencySection): string {
               size="sm"
               icon="lucide:share-2"
               class="px-2"
+              :disabled="balanceStale"
               @click="shareList(s)"
             >
               分享
@@ -908,7 +1082,7 @@ function sectionStatus(s: CurrencySection): string {
             :amount-minor="t.amountMinor"
             :currency="s.code"
             :loading="posting && pending?.key === t.key"
-            :disabled="balanceStale || (busy && pending?.key !== t.key)"
+            :disabled="balanceStale || (busy && !(posting && pending?.key === t.key))"
             @settle="askSettle(s, t)"
           />
         </div>
@@ -923,7 +1097,7 @@ function sectionStatus(s: CurrencySection): string {
         </ScCard>
 
         <p v-if="s.transfers.length && balanceStale" class="px-1 text-xs leading-relaxed text-warn">
-          這些是舊的數字,「標記已還款」先停用 —— 按右上角的「重新計算」,成功後才能按。
+          這些是舊的數字,「標記已還款」和複製 / 分享清單先停用 —— 按右上角的「重新計算」,成功後才能按。
         </p>
         <p v-else-if="s.transfers.length" class="px-1 text-xs leading-relaxed text-muted-foreground">
           某個人先把錢還了 → 按那一筆的「標記已還款」。
@@ -1008,7 +1182,7 @@ function sectionStatus(s: CurrencySection): string {
 
         <!-- ── 本次要結算(明細 → 結果 → 結算)── -->
         <UiNotice v-if="previewError && s.preview" variant="inline" tone="warn" class="px-1">
-          重新載入「本次要結算」失敗({{ previewError }})。下面是上一次的明細,重新計算成功之前不能結算。
+          重新載入「本次要結算」失敗。下面是上一次的明細,重新計算成功之前不能結算。原因:{{ previewError }}
         </UiNotice>
         <SettleRoundPanel
           v-if="s.preview"
@@ -1017,7 +1191,7 @@ function sectionStatus(s: CurrencySection): string {
           :pot-id="potId"
           :pot-name="potName"
           :closing="closing && closeTarget?.currency === s.code"
-          :disabled="closeStale || (busy && closeTarget?.currency !== s.code)"
+          :disabled="closeStale || (busy && !(closing && closeTarget?.currency === s.code))"
           @close="askClose(s.preview)"
         />
         <UiLoadingBlock
@@ -1047,7 +1221,7 @@ function sectionStatus(s: CurrencySection): string {
           :description="b.currency"
         />
         <UiNotice v-if="previewError" variant="inline" tone="warn" class="px-1">
-          重新載入「本次要結算」失敗({{ previewError }})。下面是上一次的明細,重新計算成功之前不能結算。
+          重新載入「本次要結算」失敗。下面是上一次的明細,重新計算成功之前不能結算。原因:{{ previewError }}
         </UiNotice>
         <SettleRoundPanel
           :block="b"
@@ -1055,7 +1229,7 @@ function sectionStatus(s: CurrencySection): string {
           :pot-id="potId"
           :pot-name="potName"
           :closing="closing && closeTarget?.currency === b.currency"
-          :disabled="closeStale || (busy && closeTarget?.currency !== b.currency)"
+          :disabled="closeStale || (busy && !(closing && closeTarget?.currency === b.currency))"
           @close="askClose(b)"
         />
       </section>
@@ -1255,12 +1429,12 @@ function sectionStatus(s: CurrencySection): string {
               tone="warn"
               class="mt-1.5 px-1"
             >
-              重新載入這次明細失敗({{ detailError }})。上面是上一次拿到的內容。
+              重新載入這次明細失敗,上面是上一次拿到的內容。原因:{{ detailError }}
             </UiNotice>
           </div>
         </div>
         <UiNotice v-if="roundsError" variant="inline" tone="warn" class="px-1">
-          重新載入歷史失敗({{ roundsError }})。上面是上一次拿到的清單。
+          重新載入歷史失敗,上面是上一次拿到的清單。原因:{{ roundsError }}
         </UiNotice>
       </template>
     </section>
@@ -1272,24 +1446,34 @@ function sectionStatus(s: CurrencySection): string {
       confirm-label="確認已還款"
       confirm-icon="lucide:check"
       :loading="posting"
+      :disabled="settleGate.disabled"
       :error="postError"
       @close="postError = null"
-      @confirm="confirmSettle"
+      @confirm="settleGate.confirm"
     >
       <template v-if="pending">
-        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-muted px-3.5 py-3 text-foreground">
-          <p class="min-w-0 break-words">
-            <span class="font-medium">{{ pending.fromName }}</span>
-            <Icon name="lucide:arrow-right" size="14" class="mx-1.5 inline align-[-0.1em] text-muted-foreground" />
-            <span class="font-medium">{{ pending.toName }}</span>
-          </p>
-          <UiMoney
-            :minor="pending.amountMinor"
-            :currency="pending.currency"
-            with-label
-            class="ml-auto shrink-0"
-          />
+        <div v-if="settleGate.notes.length" ref="settleNotice">
+          <UiNotice tone="warn" alert>
+            <p v-for="n in settleGate.notes" :key="n">{{ n }}</p>
+            <template v-if="balanceStale || reloading" #action>
+              <UiAppButton
+                size="sm"
+                variant="outline"
+                icon="lucide:rotate-cw"
+                :loading="reloading"
+                @click="reload"
+              >
+                重新載入
+              </UiAppButton>
+            </template>
+          </UiNotice>
         </div>
+        <SettleTransferSummary
+          :from-name="pending.fromName"
+          :to-name="pending.toName"
+          :amount-minor="pending.amountMinor"
+          :currency="pending.currency"
+        />
 
         <p>
           這會記下一筆還款,結算金額會立刻重算。請先確認錢真的已經給出去了 ——
@@ -1310,19 +1494,12 @@ function sectionStatus(s: CurrencySection): string {
       @confirm="confirmCancel"
     >
       <template v-if="cancelTarget">
-        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-muted px-3.5 py-3 text-foreground">
-          <p class="min-w-0 break-words">
-            <span class="font-medium">{{ memberName(cancelTarget.from_member) }}</span>
-            <Icon name="lucide:arrow-right" size="14" class="mx-1.5 inline align-[-0.1em] text-muted-foreground" />
-            <span class="font-medium">{{ memberName(cancelTarget.to_member) }}</span>
-          </p>
-          <UiMoney
-            :minor="cancelTarget.amount_minor"
-            :currency="cancelTarget.currency"
-            with-label
-            class="ml-auto shrink-0"
-          />
-        </div>
+        <SettleTransferSummary
+          :from-name="memberName(cancelTarget.from_member)"
+          :to-name="memberName(cancelTarget.to_member)"
+          :amount-minor="cancelTarget.amount_minor"
+          :currency="cancelTarget.currency"
+        />
         <p>這筆還款紀錄會刪掉,結算金額立刻重算,這筆欠款會重新出現。</p>
       </template>
     </UiConfirmSheet>
@@ -1340,11 +1517,31 @@ function sectionStatus(s: CurrencySection): string {
       confirm-label="確認已付款並結算"
       confirm-icon="lucide:stamp"
       :loading="closing"
+      :disabled="closeGate.disabled || !!closeTarget?.blocked_reason"
       :error="closeError"
       @close="closeError = null"
-      @confirm="confirmClose"
+      @confirm="closeGate.confirm"
     >
       <template v-if="closeTarget">
+        <div v-if="closeGate.notes.length" ref="closeNotice">
+          <UiNotice tone="warn" alert>
+            <p v-for="n in closeGate.notes" :key="n">{{ n }}</p>
+            <template v-if="closeStale || reloading" #action>
+              <UiAppButton
+                size="sm"
+                variant="outline"
+                icon="lucide:rotate-cw"
+                :loading="reloading"
+                @click="reload"
+              >
+                重新載入
+              </UiAppButton>
+            </template>
+          </UiNotice>
+        </div>
+        <UiNotice v-if="closeTarget.blocked_reason" tone="warn" icon="lucide:shield-alert">
+          {{ closeTarget.blocked_reason }}
+        </UiNotice>
         <!--
           最重要的一句話放最上面,不要藏在說明的第三行。
           用警示框而不是灰字:「按下去等於錢已經付了」是這個動作唯一不可逆的部分。

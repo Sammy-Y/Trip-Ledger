@@ -381,11 +381,13 @@ async function save(): Promise<void> {
   }
 }
 
-// ── 訂位:打勾「我訂到了」/ 改訂位時間 ────────────────────────
+// ── 訂位:打勾「我訂到了」/ 改訂位 / 編輯待訂 ──────────────────
 /**
  * 「訂到了」和「開放搶」是兩個不同的時間,所以這是一個獨立的面板,
  * 不是把上面那個新增表單改標題重用 —— 兩者要填的欄位根本不一樣:
  * 新增填的是「幾號幾點開放」,這裡填的是「訂到哪一天哪一餐、用誰的名字、幾位」。
+ *
+ * 「編輯」一筆待訂的也走這個面板,但不能改到狀態 —— 只有「我訂到了」會變成已訂到。
  */
 const bookSheetOpen = ref(false);
 const bookSaving = ref(false);
@@ -393,7 +395,31 @@ const bookError = ref('');
 /** 正在送 PATCH 的那筆 id —— 卡片上的按鈕要跟著鎖住 */
 const busyId = ref('');
 
+type BookIntent = 'book' | 'editBooked' | 'editPending';
+
+const BOOK_TEXT: Record<BookIntent, { title: string; intro: string; group: string; submit: string }> = {
+  book: {
+    title: '我訂到了',
+    intro: '填「實際訂到哪一餐」——和上面的開放時間是兩件不同的事。例如 10/1 開放搶,訂到的是隔年 1/1 晚上 18:30,這裡就填 1/1 18:30。',
+    group: '訂到的日期與時刻',
+    submit: '標為已訂到',
+  },
+  editBooked: {
+    title: '訂位資訊',
+    intro: '填「實際訂到哪一餐」——和上面的開放時間是兩件不同的事。例如 10/1 開放搶,訂到的是隔年 1/1 晚上 18:30,這裡就填 1/1 18:30。',
+    group: '訂到的日期與時刻',
+    submit: '儲存',
+  },
+  editPending: {
+    title: '編輯待訂',
+    intro: '儲存後仍然是「待訂」。真的訂到了,請按卡片上的「我訂到了」。',
+    group: '想訂的日期與時刻(選填)',
+    submit: '儲存修改',
+  },
+};
+
 const bookForm = reactive({
+  intent: 'book' as BookIntent,
   id: '',
   storeName: '',
   date: '',
@@ -404,6 +430,14 @@ const bookForm = reactive({
   note: '',
 });
 
+/** 打開面板當下,這筆是否還等得到提醒(還沒開放,也還沒提醒過) */
+const remindAhead = ref(false);
+
+const bookText = computed(() => {
+  const text = BOOK_TEXT[bookForm.intent];
+  if (bookForm.intent !== 'editPending' || !remindAhead.value) return text;
+  return { ...text, intro: '儲存後仍然是「待訂」,開放前照樣提醒。真的訂到了,請按卡片上的「我訂到了」。' };
+});
 const bookZone = computed(() => ZONES.find(z => z.id === bookForm.zoneId) ?? ZONES[0]);
 
 /** 和新增表單同一套換算:先把輸入當 UTC 讀,再減掉當地偏移 */
@@ -445,11 +479,17 @@ function splitToZone(utc: string | null, offsetMin: number): { date: string; tim
   };
 }
 
-function openBookSheet(r: Reservation): void {
+/** 打開面板當下換算出的訂位時間。表單只到分鐘,沒動過就不要送回去覆寫原值。 */
+let bookedAtOpen: string | null = null;
+
+function openBookSheet(r: Reservation, action: 'book' | 'edit'): void {
+  bookForm.intent = action === 'book' ? 'book' : r.status === 'booked' ? 'editBooked' : 'editPending';
   bookError.value = '';
   loadErrorOverride.value = '';
   bookForm.id = r.id;
   bookForm.storeName = r.name;
+  const opens = parseUtc(r.opens_at_utc);
+  remindAhead.value = opens !== null && opens > Date.now() && !r.reminded_at;
   bookForm.zoneId = displayZone.value.id;
   const existing = splitToZone(r.booked_for_utc, displayZone.value.offsetMin);
   bookForm.date = existing?.date ?? '';
@@ -457,6 +497,7 @@ function openBookSheet(r: Reservation): void {
   bookForm.bookingName = r.booking_name ?? '';
   bookForm.partySize = r.party_size ?? null;
   bookForm.note = r.note ?? '';
+  bookedAtOpen = bookedAtUtc.value;
   bookSheetOpen.value = true;
 }
 
@@ -464,12 +505,14 @@ async function saveBooking(): Promise<void> {
   if (!canSaveBooking.value || !bookForm.id) return;
   bookSaving.value = true;
   bookError.value = '';
+  const pending = bookForm.intent === 'editPending';
   try {
     await api.patch(
       `/api/trips/${encodeURIComponent(tripId.value)}/reservations/${encodeURIComponent(bookForm.id)}`,
       {
-        status: 'booked',
-        booked_for_utc: bookedAtUtc.value,
+        // PATCH 沒出現的欄位就不動
+        ...(pending ? {} : { status: 'booked' }),
+        ...(pending && bookedAtUtc.value === bookedAtOpen ? {} : { booked_for_utc: bookedAtUtc.value }),
         booking_name: bookForm.bookingName.trim() || null,
         party_size: bookForm.partySize == null || !Number.isFinite(bookForm.partySize)
           ? null
@@ -641,8 +684,8 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
             :alt-zone-label="altZone.short"
             :alt-zone-offset-min="altZone.offsetMin"
             :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r)"
-            @edit="openBookSheet(row.r)"
+            @book="openBookSheet(row.r, 'book')"
+            @edit="openBookSheet(row.r, 'edit')"
             @cancel="setStatus(row.r, 'cancelled')"
             @reopen="setStatus(row.r, 'pending')"
           />
@@ -662,8 +705,8 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
             :alt-zone-label="altZone.short"
             :alt-zone-offset-min="altZone.offsetMin"
             :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r)"
-            @edit="openBookSheet(row.r)"
+            @book="openBookSheet(row.r, 'book')"
+            @edit="openBookSheet(row.r, 'edit')"
             @cancel="setStatus(row.r, 'cancelled')"
             @reopen="setStatus(row.r, 'pending')"
           />
@@ -683,8 +726,8 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
             :alt-zone-label="altZone.short"
             :alt-zone-offset-min="altZone.offsetMin"
             :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r)"
-            @edit="openBookSheet(row.r)"
+            @book="openBookSheet(row.r, 'book')"
+            @edit="openBookSheet(row.r, 'edit')"
             @cancel="setStatus(row.r, 'cancelled')"
             @reopen="setStatus(row.r, 'pending')"
           />
@@ -708,8 +751,8 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
             :alt-zone-label="altZone.short"
             :alt-zone-offset-min="altZone.offsetMin"
             :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r)"
-            @edit="openBookSheet(row.r)"
+            @book="openBookSheet(row.r, 'book')"
+            @edit="openBookSheet(row.r, 'edit')"
             @cancel="setStatus(row.r, 'cancelled')"
             @reopen="setStatus(row.r, 'pending')"
           />
@@ -733,8 +776,8 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
             :alt-zone-label="altZone.short"
             :alt-zone-offset-min="altZone.offsetMin"
             :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r)"
-            @edit="openBookSheet(row.r)"
+            @book="openBookSheet(row.r, 'book')"
+            @edit="openBookSheet(row.r, 'edit')"
             @cancel="setStatus(row.r, 'cancelled')"
             @reopen="setStatus(row.r, 'pending')"
           />
@@ -772,19 +815,14 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
         <!-- ── 開放時間 ── -->
         <UiFieldGroup label="開放預約的時間">
           <!-- 不用 UiSegmented:點已選的那顆也要能把清空的時刻補回預設值 -->
-          <div v-if="quickDates.length" class="mb-2 flex flex-wrap gap-1.5">
-            <UiAppButton
-              v-for="q in quickDates"
-              :key="q.value"
-              :variant="form.date === q.value ? 'primary' : 'outline'"
-              size="sm"
-              class="rounded-full"
-              :aria-pressed="form.date === q.value"
-              @click="applyQuickDate(q.value)"
-            >
-              {{ q.label }}
-            </UiAppButton>
-          </div>
+          <UiQuickChips
+            v-if="quickDates.length"
+            class="mb-2"
+            aria-label="常用開放日期"
+            :options="quickDates"
+            :selected="form.date"
+            @pick="applyQuickDate"
+          />
 
           <div class="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
             <UiDatePicker v-model="form.date" aria-label="開放日期" clearable />
@@ -810,48 +848,16 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
         </UiFieldGroup>
 
         <!-- ── 換算確認 ── -->
-        <div
-          v-if="preview"
-          class="rounded-xl bg-muted p-3"
-        >
-          <p class="mb-2 flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <Icon name="lucide:globe" size="14" class="shrink-0" />
-            確認一下時間對不對
-          </p>
-
-          <dl class="flex flex-col gap-1.5 text-xs">
-            <div
-              v-for="z in preview.zones"
-              :key="z.id"
-              class="flex items-baseline justify-between gap-3"
-            >
-              <dt class="shrink-0" :class="z.isInput ? 'font-semibold text-foreground' : 'text-muted-foreground'">
-                {{ z.label }}<ScBadge v-if="z.isInput" variant="neutral" class="ml-1">你輸入的</ScBadge>
-              </dt>
-              <dd class="tnum text-right" :class="z.isInput ? 'font-semibold text-foreground' : 'text-muted-foreground'">
-                {{ z.text }}
-              </dd>
-            </div>
-            <div class="flex items-baseline justify-between gap-3 border-t pt-1.5">
-              <dt class="shrink-0 text-muted-foreground">
-                存進資料庫(UTC)
-              </dt>
-              <dd class="tnum text-right text-muted-foreground">
-                {{ preview.iso }}
-              </dd>
-            </div>
-          </dl>
-
+        <PlanZoneCheck v-if="preview" :zones="preview.zones" :iso="preview.iso">
           <p v-if="preview.remindAt" class="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
             <Icon name="lucide:bell" size="13" class="mt-0.5 shrink-0" />
             <span>提醒會在 <span class="tnum font-medium text-foreground">{{ preview.remindAt }}</span>({{ inputZone.label }})前後送出。</span>
           </p>
 
-          <p v-if="preview.past" class="mt-2 flex items-start gap-1.5 text-xs text-warn">
-            <Icon name="lucide:triangle-alert" size="13" class="mt-0.5 shrink-0" />
-            <span>這個時間已經過了,不會再發提醒。確認一下年月是不是選錯。</span>
-          </p>
-        </div>
+          <UiNotice v-if="preview.past" variant="inline" tone="warn" class="mt-2">
+            這個時間已經過了,不會再發提醒。確認一下年月是不是選錯。
+          </UiNotice>
+        </PlanZoneCheck>
 
         <UiAppField
           v-model="form.remind"
@@ -907,21 +913,20 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
       </template>
     </UiAppSheet>
 
-    <!-- ───────── 訂到了 / 改訂位時間 ───────── -->
+    <!-- ───────── 訂到了 / 改訂位 / 編輯待訂 ───────── -->
     <UiAppSheet
       v-model:open="bookSheetOpen"
-      :title="`訂位資訊 — ${bookForm.storeName}`"
+      :title="`${bookText.title} — ${bookForm.storeName}`"
       size="lg"
       :dismissible="!bookSaving"
     >
       <form id="booking-form" class="flex flex-col gap-4 pb-1" @submit.prevent="saveBooking">
         <p class="text-sm leading-relaxed text-muted-foreground">
-          填「實際訂到哪一餐」——和上面的開放時間是兩件不同的事。
-          例如 10/1 開放搶,訂到的是隔年 1/1 晚上 18:30,這裡就填 1/1 18:30。
+          {{ bookText.intro }}
         </p>
 
         <!-- ── 訂位時間 ── -->
-        <UiFieldGroup label="訂到的日期與時刻">
+        <UiFieldGroup :label="bookText.group">
           <div class="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
             <UiDatePicker v-model="bookForm.date" aria-label="訂位日期" clearable />
             <UiTimePicker v-model="bookForm.time" aria-label="訂位時刻" clearable />
@@ -940,43 +945,24 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
           <UiNotice v-if="bookTimeError" variant="inline" tone="debit" class="mt-1.5">
             {{ bookTimeError }}
           </UiNotice>
-          <p v-else-if="!bookForm.date" class="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+          <p
+            v-else-if="!bookForm.date && bookForm.intent !== 'editPending'"
+            class="mt-1.5 text-xs leading-relaxed text-muted-foreground"
+          >
             先標成已訂到、時間之後再補也可以 —— 那樣清單上會提醒你這筆還缺時間。
           </p>
         </UiFieldGroup>
 
         <!-- ── 時區換算確認 ── -->
-        <div
-          v-if="bookPreview"
-          class="rounded-xl bg-muted p-3"
-        >
-          <p class="mb-2 flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <Icon name="lucide:globe" size="14" class="shrink-0" />
-            確認一下時間對不對
-          </p>
-          <dl class="flex flex-col gap-1.5 text-xs">
-            <div v-for="z in bookPreview" :key="z.id" class="flex items-baseline justify-between gap-3">
-              <dt
-                class="shrink-0"
-                :class="z.isInput ? 'font-semibold text-foreground' : 'text-muted-foreground'"
-              >
-                {{ z.label }}<ScBadge v-if="z.isInput" variant="neutral" class="ml-1">你輸入的</ScBadge>
-              </dt>
-              <dd
-                class="tnum text-right"
-                :class="z.isInput ? 'font-semibold text-foreground' : 'text-muted-foreground'"
-              >
-                {{ z.text }}
-              </dd>
-            </div>
-          </dl>
-        </div>
+        <PlanZoneCheck v-if="bookPreview" :zones="bookPreview" />
 
         <UiAppField
           v-model="bookForm.bookingName"
           label="訂位名字"
           placeholder="例:Sammy Yang"
-          hint="日本餐廳現場是喊名字的。用哪個名字訂的就填那個,記錯會進不去。"
+          :hint="bookForm.intent === 'editPending'
+            ? '打算用誰的名字訂。訂到之後還能改。'
+            : '日本餐廳現場是喊名字的。用哪個名字訂的就填那個,記錯會進不去。'"
         />
 
         <UiAppField
@@ -987,7 +973,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
           step="1"
           inputmode="numeric"
           placeholder="2"
-          hint="要改人數通常得重訂,所以記下來。"
+          :hint="bookForm.intent === 'editPending' ? undefined : '要改人數通常得重訂,所以記下來。'"
         />
 
         <UiAppField
@@ -995,7 +981,9 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
           label="備註"
           type="textarea"
           :rows="2"
-          placeholder="例:訂到吧台 / 遲到 15 分鐘會被取消"
+          :placeholder="bookForm.intent === 'editPending'
+            ? '例:只收 4 人以下 / 要先加官方 LINE'
+            : '例:訂到吧台 / 遲到 15 分鐘會被取消'"
         />
 
         <UiNotice v-if="bookError" tone="debit">{{ bookError }}</UiNotice>
@@ -1013,7 +1001,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
           :loading="bookSaving"
           :disabled="!canSaveBooking"
         >
-          {{ bookSaving ? '儲存中' : '儲存' }}
+          {{ bookSaving ? '儲存中' : bookText.submit }}
         </UiAppButton>
       </template>
     </UiAppSheet>

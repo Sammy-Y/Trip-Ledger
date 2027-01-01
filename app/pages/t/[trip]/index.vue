@@ -703,13 +703,14 @@ async function confirmDelete(): Promise<void> {
         class="rounded-2xl focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <!-- 錯誤 -->
-        <ScCard v-if="panelError" class="p-5 text-center">
-          <Icon name="lucide:cloud-off" size="22" class="mb-2 text-muted-foreground" />
-          <p class="text-sm text-debit" role="alert">{{ panelError }}</p>
-          <UiAppButton variant="outline" icon="lucide:rotate-cw" class="mt-3" @click="retry()">
-            重新載入
-          </UiAppButton>
-        </ScCard>
+        <UiNotice v-if="panelError" tone="debit">
+          {{ panelError }}
+          <template #action>
+            <UiAppButton size="sm" variant="outline" icon="lucide:rotate-cw" @click="retry()">
+              重新載入
+            </UiAppButton>
+          </template>
+        </UiNotice>
 
         <!-- 載入中 -->
         <UiLoadingBlock v-else-if="listLoading" :rows="5" label="正在載入花費" />

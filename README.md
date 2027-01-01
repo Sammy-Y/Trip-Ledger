@@ -140,17 +140,17 @@ app/
     t/[trip]/members.vue      成員（可改名 / 刪除）+ 公費 + 分享連結
   components/
     expense/  ExpenseForm · PayerEditor · SplitEditor · ExpenseRow · ExpenseDetail
-    settle/   TransferCard · MemberBalanceRow
+    settle/   TransferCard · TransferSummary · MemberBalanceRow
               RoundPanel ★ · RoundItemList · RoundTransferList · RoundHistoryCard · RepaymentList
     fx/       ExchangeSheet · WalletSection
-    plan/     ReservationCard
+    plan/     ReservationCard · ZoneCheck
     shadcn/   shadcn-vue 的產生檔,<ScXxx>
     ui/       共用元件,<UiXxx>:AppButton · AppField · AppSelect · AmountInput
-              DatePicker · TimePicker · Segmented · ToggleRow · Disclosure
+              DatePicker · TimePicker · Segmented · QuickChips · ToggleRow · Disclosure
               AppSheet · ConfirmSheet · Notice · AppToaster
               SectionHeader · FieldGroup · StatRow · IconTile · PersonAvatar
               Money · EmptyState · LoadingBlock
-  lib/          date · expense · split · transfer-text · utils（要自己 import）
+  lib/          date · expense · split · transfer-text · confirm-snapshot · utils（要自己 import）
   composables/  useApi · useTrip · useTripId · usePushSubscription
                 useAuth · useEntryDefaults · useShareText · useToast
   service-worker/sw.ts        自訂 SW：接收推播,再打 POST /api/push/notices 取內容
@@ -963,8 +963,10 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | `schema-types.test.ts` | 26 | `schema.sql` ↔ `shared/types.ts` 欄位一致 |
 | `cron-config.test.ts` | 8 | `nuxt.config.ts` ↔ `wrangler.jsonc` 的 cron 同步 |
 | `vue-compile.test.mjs` | 30 | 所有 SFC 實際編譯 |
+| `app-lib.test.ts` | — | `app/lib` 的純函式:裝置時區的日期、佔位說明、剩下的平分、結算確認框的快照比對 |
 | `settle.fuzz.ts` | 20000 | 隨機案例:全部歸零、不漏帳、轉帳 ≤ n−1 筆 |
 | `api.test.ts` | 83 | 真實 HTTP + 真實 D1:驗證、結算、還款、刪除 |
+| `api.settlements.test.ts` | — | **取消已還款**:取消後欠款回得來、回合寫的轉帳與公費金流碰不到、別趟旅程與沒有權限的人一律 404 |
 | `api.features.test.ts` | 143(有設 VAPID 時 145) | 公費收支(信封那一本獨立對帳)、成員改名/刪除防護、刷卡手續費、訂位兩個時間 |
 | `api.concurrency.test.ts` | 42 | **併發競態**:`Promise.all` 打同一組端點 —— 結算 + 標記已還款的 3ms 空窗、兩支手機同時退還公費 |
 | `api.access.test.ts` | 100 | **存取控制**:旅程之間互不可見、id 不是憑證、editor 拿不到 share_token、只有 owner 能刪、認領無主旅程、登出後看不到東西 |
@@ -1072,7 +1074,7 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | 有標籤的欄位 / 一組控制項的標題 | `UiAppField` / `UiFieldGroup` |
 | 下拉、日期、時間 | `UiAppSelect`、`UiDatePicker`、`UiTimePicker` |
 | 列內的金額、百分比輸入 | `UiAmountInput` |
-| 分段切換與 chip | `UiSegmented` |
+| 分段切換與 chip | `UiSegmented`(單選切換);`UiQuickChips`(點了就套用、再點一次也有反應的膠囊快捷鈕,例如常用分類、日期快選) |
 | 勾選、開關 | `UiToggleRow` |
 | 收合 | `UiDisclosure` |
 | 底部面板 / 確認對話框 | `UiAppSheet` / `UiConfirmSheet` |

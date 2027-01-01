@@ -1,9 +1,10 @@
 /**
- * app/lib 純函式的單元測試:日期、佔位說明、剩下的平分。
+ * app/lib 純函式的單元測試:日期、佔位說明、剩下的平分、結算確認框的快照。
  */
 import { toLocalDate, todayLocal, yesterdayLocal } from '../app/lib/date.ts';
 import { placeholderDescription, isPlaceholderDescription } from '../app/lib/expense.ts';
 import { splitRemainderEqually } from '../app/lib/split.ts';
+import { recordedTransfers, roundFingerprint } from '../app/lib/confirm-snapshot.ts';
 import { toMinor } from '../shared/money.ts';
 import { group, check, eq, summary } from './_harness.ts';
 
@@ -75,6 +76,45 @@ group('[剩下的平分]');
   eq('TWD 兩位小數', t, { b: 3334, c: 3333 });
   eq('TWD 守恆', sum(t) + twd(33.33), twd(100));
   eq('TWD 浮點誤差不生錢(0.1 + 0.2)', run(twd(1), { a: 0.1, b: 0.2 }, ['a', 'b', 'c'], twd), { c: 70 });
+}
+
+// ═══════════════════════════════════════════════════════════════
+group('[確認框快照] 可以記下來的轉帳');
+{
+  type Bucket = NonNullable<Parameters<typeof recordedTransfers>[0]>;
+  const ab = { from: 'a', to: 'b', amountMinor: 100 };
+  const toPot = { from: 'a', to: 'pot', amountMinor: 200 };
+  const fromPot = { from: 'pot', to: 'b', amountMinor: 300 };
+  const transfers = [ab, toPot, fromPot];
+  const bucket = (o: object) => o as Bucket;
+
+  const cd = { from: 'c', to: 'd', amountMinor: 5 };
+  eq('有 recorded 直接用它', recordedTransfers(bucket({ transfers, recorded: [cd] }), 'pot'), [cd]);
+  eq('recorded 是空的也照用,不退回 transfers', recordedTransfers(bucket({ transfers, recorded: [] }), 'pot'), []);
+  eq('沒有 recorded:濾掉任一端是公費的', recordedTransfers(bucket({ transfers }), 'pot'), [ab]);
+  eq('potId 是 null:全部保留', recordedTransfers(bucket({ transfers }), null), transfers);
+  eq('bucket 是 undefined', recordedTransfers(undefined, 'pot'), []);
+}
+
+// ═══════════════════════════════════════════════════════════════
+group('[確認框快照] 回合內容指紋');
+{
+  type Block = Parameters<typeof roundFingerprint>[0];
+  const ab = { from: 'a', to: 'b', amountMinor: 100 };
+  const cb = { from: 'c', to: 'b', amountMinor: 200 };
+  const fp = (o: object = {}) =>
+    roundFingerprint({ seq: 1, item_count: 3, blocked_reason: null, recorded: [ab, cb], ...o } as unknown as Block);
+  const base = fp();
+
+  eq('同樣內容指紋相同', fp(), base);
+  eq('對轉帳順序不敏感', fp({ recorded: [cb, ab] }), base);
+  check('總額相同但分法不同 → 指紋不同',
+    fp({ recorded: [{ ...ab, amountMinor: 150 }, { ...cb, amountMinor: 150 }] }) !== base);
+  check('金額相同但換人付 → 指紋不同', fp({ recorded: [{ ...ab, from: 'd' }, cb] }) !== base);
+  check('seq 改變 → 指紋不同', fp({ seq: 2 }) !== base);
+  check('item_count 改變 → 指紋不同', fp({ item_count: 4 }) !== base);
+  check('blocked_reason 改變 → 指紋不同', fp({ blocked_reason: 'x' }) !== base);
+  eq('recorded 缺漏不丟例外,等同空的', fp({ recorded: undefined }), fp({ recorded: [] }));
 }
 
 process.exit(summary() ? 1 : 0);
