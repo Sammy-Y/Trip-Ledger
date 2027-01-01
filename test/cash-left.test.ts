@@ -31,9 +31,9 @@ eq('別人帶名字', cashLeftText({ row: row(6800), name: '民', isMe: false })
 eq('剛好用完不算警示', cashLeftText({ row: row(0), name: '民', isMe: true }),
   { text: '現金還剩 JP¥0', negative: false });
 eq('負數:負號在幣別符號前', cashLeftText({ row: row(-500), name: '民', isMe: true }),
-  { text: '現金變成 -JP¥500 了,可能有換匯或提款還沒記', negative: true });
+  { text: '現金變成 -\u2060JP¥500 了,可能有換匯或提款還沒記', negative: true });
 eq('負數帶名字', cashLeftText({ row: row(-500), name: '民', isMe: false }),
-  { text: '民的現金變成 -JP¥500 了,可能有換匯或提款還沒記', negative: true });
+  { text: '民的現金變成 -\u2060JP¥500 了,可能有換匯或提款還沒記', negative: true });
 check('有輔幣的幣別照小數位印',
   cashLeftText({ row: row(12345, 'TWD'), name: '民', isMe: true }).text === '現金還剩 NT$123.45');
 

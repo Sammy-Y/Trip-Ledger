@@ -26,9 +26,10 @@ export function cashLeftText(input: {
   if (left >= 0) {
     return { text: `${who}現金還剩 ${formatMoney(left, row.currency)}`, negative: false };
   }
-  // 負號放在幣別符號前面,和 <UiMoney> 一致(formatMoney 直接吃負數會印成 JP¥-500)
+  // 負號放在幣別符號前面,和 <UiMoney> 一致(formatMoney 直接吃負數會印成 JP¥-500)。
+  // \u2060 讓負號和金額不會被拆成兩行 —— 拆開的話第二行看起來像正的
   return {
-    text: `${who}現金變成 -${formatMoney(-left, row.currency)} 了,可能有換匯或提款還沒記`,
+    text: `${who}現金變成 -\u2060${formatMoney(-left, row.currency)} 了,可能有換匯或提款還沒記`,
     negative: true,
   };
 }

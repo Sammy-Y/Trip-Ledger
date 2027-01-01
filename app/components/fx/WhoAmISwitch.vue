@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 「這台手機是 民 · 不是你?」—— 改「我是誰」的入口。自動註冊名稱是 <FxWhoAmISwitch>。
+ * 「這台手機上你是 民 · 不是你?」—— 改「我是誰」的入口。自動註冊名稱是 <FxWhoAmISwitch>。
  *
  * 錢包區和成員頁都放:錢包區要有換匯紀錄才看得到,
  * 還沒記過換匯的旅程選錯人時,得有別的地方改得掉。
@@ -35,7 +35,7 @@ function pick(id: string) {
       @click="open = true"
     >
       <span v-if="me" class="flex min-w-0">
-        <span class="shrink-0">這台手機是&nbsp;</span>
+        <span class="shrink-0">這台手機上你是&nbsp;</span>
         <span class="min-w-0 truncate">{{ me.name }}</span>
         <span class="shrink-0">&nbsp;· 不是你?</span>
       </span>

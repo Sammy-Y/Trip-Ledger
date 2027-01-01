@@ -110,7 +110,7 @@ async function record() {
     parentStale = false;
     open.value = false;
     emit('saved');
-    toast.success(`記下了${UNRECORDED_CATEGORY} ${money(r.diffMinor)},${props.isMe ? '' : `${props.name} 的`}現金現在剩 ${money(r.actual)}`);
+    toast.success(`記下了「${UNRECORDED_CATEGORY}」${money(r.diffMinor)},${props.isMe ? '' : `${props.name} 的`}現金現在剩 ${money(r.actual)}`);
   }
   catch (e) {
     if (isAbortError(e)) return;
@@ -145,6 +145,9 @@ async function record() {
         <UiNotice v-if="notice === 'changed'" tone="warn" alert>
           剛剛有新的紀錄,數字更新了,請再看一次。
         </UiNotice>
+
+        <!-- 放在輸入框下面而不是最後:小螢幕上內容會捲動,放最後會被按鈕擋住,看起來像按了沒反應 -->
+        <UiNotice v-if="errorMessage" tone="debit">{{ errorMessage }}</UiNotice>
 
         <div class="rounded-xl bg-muted px-3 py-2">
           <UiStatRow label="app 算的">
@@ -196,8 +199,6 @@ async function record() {
           對得上,沒有東西要記。
         </p>
       </template>
-
-      <UiNotice v-if="errorMessage" tone="debit">{{ errorMessage }}</UiNotice>
     </div>
 
     <template #footer>
