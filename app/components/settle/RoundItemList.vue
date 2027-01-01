@@ -184,7 +184,7 @@ const showTotal = computed(() => groups.value.length > 1);
 
           <!-- 誰付的錢 -->
           <p class="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
-            <Icon name="lucide:wallet" size="12" class="mt-1 shrink-0" aria-hidden="true" />
+            <Icon name="lucide:wallet" size="0.75rem" class="mt-1 shrink-0" aria-hidden="true" />
             <span class="w-14 shrink-0">誰付的</span>
             <span class="flex min-w-0 flex-wrap gap-1">
               <template v-if="row.payers.length">
@@ -207,7 +207,7 @@ const showTotal = computed(() => groups.value.length > 1);
 
           <!-- 誰欠多少(分攤)。和付款人是兩組不同的人,所以分兩行列 -->
           <p class="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
-            <Icon name="lucide:users" size="12" class="mt-1 shrink-0" aria-hidden="true" />
+            <Icon name="lucide:users" size="0.75rem" class="mt-1 shrink-0" aria-hidden="true" />
             <span class="w-14 shrink-0">誰要分攤</span>
             <span class="flex min-w-0 flex-wrap gap-1">
               <ScBadge

@@ -26,12 +26,11 @@ const props = withDefaults(defineProps<{
 const initial = computed(() => [...props.name.trim()][0] ?? '?');
 
 const SIZE_CLASS = { sm: 'size-7 text-xs', md: 'size-8 text-[0.8125rem]', lg: 'size-9 text-sm' } as const;
-const ICON_SIZE = { sm: '14', md: '16', lg: '18' } as const;
+const ICON_SIZE = { sm: '0.875rem', md: '1rem', lg: '1.125rem' } as const;
 const TONE_CLASS = {
-  // 半透明:放在 bg-muted 的列上也看得出圓形
-  neutral: 'bg-foreground/8 text-foreground',
-  credit: 'bg-credit/10 text-credit',
-  debit: 'bg-debit/10 text-debit',
+  neutral: 'bg-primary-soft text-primary-soft-foreground',
+  credit: 'bg-credit-soft text-credit',
+  debit: 'bg-debit-soft text-debit',
 } as const;
 </script>
 

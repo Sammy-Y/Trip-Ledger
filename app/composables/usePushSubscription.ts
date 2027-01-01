@@ -3,7 +3,7 @@ import type { ComputedRef, MaybeRefOrGetter, Ref } from 'vue';
 /**
  * usePushSubscription —— 訂位開放前的 Web Push 提醒。
  *
- * 這是「預約」頁的核心價值:日本熱門餐廳每月 1 號 12:00 開放下兩個月的訂位,
+ * 這是「行程與預約」頁的核心價值:日本熱門餐廳每月 1 號 12:00 開放下兩個月的訂位,
  * 沒在那一分鐘按下去就吃不到。所以提醒必須由伺服器推,不能只靠使用者記得回來看。
  *
  * 整條鏈路(讀過 server/utils/reminders.ts 與 app/service-worker/sw.ts 後對齊):

@@ -43,7 +43,7 @@ const ariaLabel = computed(() => {
           />
         </span>
       </div>
-      <Icon name="lucide:chevron-right" size="16" class="shrink-0 text-muted-foreground" aria-hidden="true" />
+      <Icon name="lucide:chevron-right" size="1rem" class="shrink-0 text-muted-foreground" aria-hidden="true" />
     </ScCard>
   </NuxtLink>
 </template>

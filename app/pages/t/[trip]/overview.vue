@@ -28,6 +28,8 @@ const { trip, members, pot, people, memberName } = useTrip(tripId);
 // 用 trip.id 而不是網址那一段:同一趟可能從 id 或 share_token 進來
 const { defaults: entryDefaults } = useEntryDefaults(() => trip.value?.id);
 
+const { shareHref, copyShareLink } = useShareLink();
+
 const baseCurrency = computed(() => trip.value?.base_currency ?? 'TWD');
 const pageTitle = computed(() => (trip.value?.name ? `${trip.value.name} — 總覽` : '總覽'));
 useHead({ title: pageTitle });
@@ -648,8 +650,8 @@ async function confirmDeleteMove() {
 </script>
 
 <template>
-  <div class="space-y-4 py-1 md:py-2">
-    <UiSectionHeader as="h1" title="總覽">
+  <div class="space-y-4">
+    <UiPageHeader title="總覽">
       <template #action>
         <UiAppButton
           variant="outline" size="sm" icon="lucide:refresh-cw"
@@ -658,8 +660,16 @@ async function confirmDeleteMove() {
         >
           重新整理
         </UiAppButton>
+        <!-- 手機版的分享入口在「更多」 -->
+        <UiAppButton
+          v-if="shareHref"
+          variant="outline" size="sm" icon="lucide:link" class="hidden md:inline-flex"
+          @click="copyShareLink"
+        >
+          分享連結
+        </UiAppButton>
       </template>
-    </UiSectionHeader>
+    </UiPageHeader>
 
     <UiLoadingBlock v-if="loading" :rows="6" />
 
@@ -808,7 +818,7 @@ async function confirmDeleteMove() {
           @update:open="toggleMoves"
         >
           <template #trigger>
-            <Icon name="lucide:receipt-text" size="15" class="shrink-0 text-muted-foreground" />
+            <Icon name="lucide:receipt-text" size="0.9375rem" class="shrink-0 text-muted-foreground" />
             <span class="min-w-0 truncate text-sm font-medium">金流紀錄</span>
           </template>
 
@@ -935,7 +945,7 @@ async function confirmDeleteMove() {
         理由見 FxWalletSection 自己的說明。
       -->
       <!-- scroll-margin 讓錨點停在手機 sticky 標頭下面 -->
-      <div id="wallet" ref="walletAnchor" class="scroll-mt-16 md:scroll-mt-4">
+      <div id="wallet" ref="walletAnchor" class="scroll-mt-24 md:scroll-mt-4">
         <FxWalletSection
           :trip-id="tripId"
           :wallets="wallets"

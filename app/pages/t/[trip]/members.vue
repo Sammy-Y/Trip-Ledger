@@ -143,7 +143,7 @@ async function copyLink() {
 
 <template>
   <div class="mx-auto w-full max-w-2xl space-y-5">
-    <UiSectionHeader as="h1" title="成員" />
+    <UiPageHeader title="成員" :back="`/t/${tripId}/more`" />
 
     <!-- 載不到和「沒有成員」是兩回事;下面的公費、分享在載入失敗時說的話也都不成立 -->
     <UiEmptyState
@@ -240,7 +240,7 @@ async function copyLink() {
         </div>
 
         <div v-if="pot" class="flex items-center gap-2 rounded-xl bg-muted px-3 py-2">
-          <Icon name="lucide:check" size="16" class="shrink-0" />
+          <Icon name="lucide:check" size="1rem" class="shrink-0" />
           <span class="min-w-0 flex-1 text-sm break-words">
             已設定:<span class="font-medium">{{ pot.name }}</span>
           </span>

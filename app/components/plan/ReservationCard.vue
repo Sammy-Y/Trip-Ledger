@@ -252,11 +252,11 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
           class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground"
         >
           <span v-if="reservation.booking_name" class="inline-flex min-w-0 items-center gap-1">
-            <Icon name="lucide:user" size="12" class="shrink-0" />
+            <Icon name="lucide:user" size="0.75rem" class="shrink-0" />
             <span class="min-w-0 wrap-anywhere">{{ reservation.booking_name }}</span>
           </span>
           <span v-if="partyText" class="inline-flex items-center gap-1">
-            <Icon name="lucide:users" size="12" class="shrink-0" />
+            <Icon name="lucide:users" size="0.75rem" class="shrink-0" />
             {{ partyText }}
           </span>
         </p>
@@ -278,7 +278,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
       </div>
 
       <ScBadge :variant="pill.tone" class="py-1 font-semibold">
-        <Icon :name="pill.icon" size="13" class="shrink-0" />
+        <Icon :name="pill.icon" size="0.8125rem" class="shrink-0" />
         <span class="tnum">{{ pill.text }}</span>
       </ScBadge>
     </div>
@@ -312,17 +312,17 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
         class="inline-flex min-h-11 items-center gap-1.5 rounded-lg pr-2 text-xs font-medium underline
                underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <Icon name="lucide:external-link" size="14" class="shrink-0" />
+        <Icon name="lucide:external-link" size="0.875rem" class="shrink-0" />
         <span class="max-w-[12rem] truncate">{{ linkLabel }}</span>
       </a>
 
       <span v-if="tentative" class="inline-flex items-center gap-1 text-xs text-muted-foreground">
-        <Icon name="lucide:bell" size="13" class="shrink-0" />
+        <Icon name="lucide:bell" size="0.8125rem" class="shrink-0" />
         {{ remindText }}
       </span>
 
       <span v-if="remindedAt" class="tnum inline-flex items-center gap-1 text-xs text-muted-foreground">
-        <Icon name="lucide:check" size="13" class="shrink-0" />
+        <Icon name="lucide:check" size="0.8125rem" class="shrink-0" />
         {{ remindedAt }}
       </span>
     </div>

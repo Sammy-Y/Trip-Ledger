@@ -1,11 +1,10 @@
 <script setup lang="ts">
 /**
- * 區塊 / 頁面標題。自動註冊名稱是 <UiSectionHeader>。
+ * 區塊標題(整頁的 h1 用 <UiPageHeader>)。自動註冊名稱是 <UiSectionHeader>。
  *
- * 用字級分層取代一層層的框:h1 是整頁的大標,h2 是區塊,h3–h5 是區塊裡的小節。
+ * 用字級分層取代一層層的框:h2 是區塊,h3–h5 是區塊裡的小節。
  * 標題層級(as)和外觀大小(size)分開:卡片裡的 h5 可以是 size="xs" 的小灰字。
  *
- *   <UiSectionHeader as="h1" title="結算" description="誰要給誰多少" />
  *   <UiSectionHeader title="換匯紀錄">
  *     <template #action><UiAppButton size="sm">新增</UiAppButton></template>
  *   </UiSectionHeader>
@@ -14,14 +13,14 @@
 const props = withDefaults(defineProps<{
   title: string;
   description?: string;
-  as?: 'h1' | 'h2' | 'h3' | 'h4' | 'h5';
+  as?: 'h2' | 'h3' | 'h4' | 'h5';
   /** lucide 圖示名,放在標題前 */
   icon?: string;
   /** 標題後的筆數膠囊(不算在標題文字裡) */
   count?: string | number;
   /** 不給就用內文色;xs 預設 muted */
   tone?: 'default' | 'muted' | 'credit' | 'warn';
-  /** 不給就依 as 推導:h1 = lg、h2 = md、h3–h5 = sm */
+  /** 不給就依 as 推導:h2 = md、h3–h5 = sm */
   size?: 'lg' | 'md' | 'sm' | 'xs';
 }>(), {
   description: undefined,
@@ -38,7 +37,7 @@ const TITLE_CLASS = {
   sm: 'text-sm leading-snug font-semibold',
   xs: 'text-xs leading-snug font-semibold',
 } as const;
-const ICON_SIZE = { lg: '22', md: '16', sm: '15', xs: '13' } as const;
+const ICON_SIZE = { lg: '1.375rem', md: '1rem', sm: '0.9375rem', xs: '0.8125rem' } as const;
 const TONE_CLASS = {
   default: 'text-foreground',
   muted: 'text-muted-foreground',
@@ -47,7 +46,7 @@ const TONE_CLASS = {
 } as const;
 
 const resolvedSize = computed(
-  () => props.size ?? ({ h1: 'lg', h2: 'md', h3: 'sm', h4: 'sm', h5: 'sm' } as const)[props.as],
+  () => props.size ?? ({ h2: 'md', h3: 'sm', h4: 'sm', h5: 'sm' } as const)[props.as],
 );
 const toneClass = computed(() => TONE_CLASS[props.tone ?? (resolvedSize.value === 'xs' ? 'muted' : 'default')]);
 </script>

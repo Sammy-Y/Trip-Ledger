@@ -17,7 +17,7 @@ const tripId = useTripId();
 const api = useApi();
 const toast = useToast();
 
-useHead({ title: '預約清單 — 旅遊記帳' });
+useHead({ title: '行程與預約 — 旅遊記帳' });
 
 // ── 固定偏移時區 ────────────────────────────────────────────
 const ZONES = [
@@ -558,8 +558,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
 <template>
   <div>
     <!-- ───────── 頁首 ───────── -->
-    <header class="mb-4">
-      <UiSectionHeader as="h1" title="預約" />
+    <UiPageHeader title="行程與預約" :back="`/t/${tripId}/more`" class="mb-4">
       <p class="mt-1.5 max-w-prose text-sm leading-relaxed text-muted-foreground">
         日本熱門餐廳大多是<strong class="font-medium text-foreground">每月 1 號中午 12:00</strong>開放下兩個月的座位,
         錯過那一分鐘就吃不到。把開放時間記在這裡,到時候讓它提醒你。
@@ -577,7 +576,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
           <span class="tnum font-semibold text-foreground">還有 {{ nextUp.left }}</span>
         </span>
       </div>
-    </header>
+    </UiPageHeader>
 
     <!-- ───────── 推播提醒 ───────── -->
     <ScCard as="section" class="mb-4 p-4">
@@ -850,7 +849,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
         <!-- ── 換算確認 ── -->
         <PlanZoneCheck v-if="preview" :zones="preview.zones" :iso="preview.iso">
           <p v-if="preview.remindAt" class="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
-            <Icon name="lucide:bell" size="13" class="mt-0.5 shrink-0" />
+            <Icon name="lucide:bell" size="0.8125rem" class="mt-0.5 shrink-0" />
             <span>提醒會在 <span class="tnum font-medium text-foreground">{{ preview.remindAt }}</span>({{ inputZone.label }})前後送出。</span>
           </p>
 

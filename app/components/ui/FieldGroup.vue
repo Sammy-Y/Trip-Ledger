@@ -37,7 +37,7 @@ const describedBy = computed(() => (props.error || props.hint ? descId : undefin
     <slot />
 
     <p v-if="error" :id="descId" class="mt-1.5 flex items-start gap-1 text-xs text-debit">
-      <Icon name="lucide:circle-alert" size="14" class="mt-px shrink-0" />
+      <Icon name="lucide:circle-alert" size="0.875rem" class="mt-px shrink-0" />
       <span>{{ error }}</span>
     </p>
     <p v-else-if="hint" :id="descId" class="mt-1.5 text-xs text-muted-foreground">

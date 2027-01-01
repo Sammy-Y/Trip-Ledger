@@ -17,7 +17,7 @@ defineProps<{
   <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-muted px-3.5 py-3 text-foreground">
     <p class="min-w-0 break-words">
       <span class="font-medium">{{ fromName }}</span>
-      <Icon name="lucide:arrow-right" size="14" class="mx-1.5 inline align-[-0.1em] text-muted-foreground" />
+      <Icon name="lucide:arrow-right" size="0.875rem" class="mx-1.5 inline align-[-0.1em] text-muted-foreground" />
       <span class="font-medium">{{ toName }}</span>
     </p>
     <UiMoney

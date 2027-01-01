@@ -598,6 +598,8 @@ async function confirmDelete(): Promise<void> {
 
 <template>
   <div>
+    <UiPageHeader title="支出" class="mb-4" />
+
     <!-- 不看有沒有花費:剛開的旅程就可以先認人 -->
     <FxWhoAmICard v-if="shouldAsk" class="mb-4" :people="people" @choose="chooseMe" @skip="skipMe" />
     <FxMyCashCard v-if="myCash.length" class="mb-4" :trip-id="tripId" :rows="myCash" />
@@ -618,7 +620,7 @@ async function confirmDelete(): Promise<void> {
         <div class="grid gap-4 sm:grid-cols-2 sm:gap-6">
           <div v-for="track in trackSummaries" :key="track.kind">
             <h3 class="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Icon :name="track.icon" size="13" />
+              <Icon :name="track.icon" size="0.8125rem" />
               {{ track.label }}
             </h3>
 
@@ -645,7 +647,7 @@ async function confirmDelete(): Promise<void> {
         <!-- 每人合計:唯一會做跨幣別換算的地方,所以要標明是估算 -->
         <UiDisclosure v-model:open="perMemberOpen" trigger-class="min-h-11" class="mt-4 border-t pt-2 -mb-2">
           <template #trigger>
-            <Icon name="lucide:calculator" size="14" class="shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Icon name="lucide:calculator" size="0.875rem" class="shrink-0 text-muted-foreground" aria-hidden="true" />
             <span class="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
               <span class="text-xs font-medium">每人合計</span>
               <span class="text-[0.6875rem] text-muted-foreground">換算{{ baseLabel }}·估算</span>
@@ -709,7 +711,7 @@ async function confirmDelete(): Promise<void> {
     <ScTabs v-model="tab" class="gap-3">
       <ScTabsList v-if="totalCount > 0" aria-label="帳本" class="w-full">
         <ScTabsTrigger v-for="item in TABS" :key="item.kind" :value="item.kind">
-          <Icon :name="item.icon" size="15" class="shrink-0" />
+          <Icon :name="item.icon" size="0.9375rem" class="shrink-0" />
           <span>{{ item.label }}</span>
           <ScBadge v-if="!failed(item.kind)" variant="neutral" class="tnum">{{ countOf(item.kind) }}</ScBadge>
         </ScTabsTrigger>
@@ -912,23 +914,9 @@ async function confirmDelete(): Promise<void> {
               </UiDisclosure>
             </section>
           </template>
-
-          <!-- 讓最後一列不要被右下角的浮動按鈕壓到 -->
-          <div class="h-14" aria-hidden="true" />
         </div>
       </ScTabsContent>
     </ScTabs>
-
-    <!-- ═════════ 浮動「記一筆」 ═════════ -->
-    <!-- 手機上疊在 tab bar 上方、拇指可及;md 以上落在右下角。AppToaster 依這個位置與高度避開它 -->
-    <UiAppButton
-      :to="`/t/${tripId}/new`"
-      icon="lucide:plus"
-      size="lg"
-      class="fixed right-4 bottom-[calc(56px+var(--safe-b)+0.875rem)] z-20 h-12 rounded-full px-4.5 shadow-lg md:right-6 md:bottom-6"
-    >
-      記一筆
-    </UiAppButton>
 
     <!-- ═════════ 編輯 / 複製支出 ═════════ -->
     <UiAppSheet

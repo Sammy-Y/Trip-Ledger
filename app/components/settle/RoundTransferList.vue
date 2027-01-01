@@ -101,7 +101,7 @@ const withTotal = computed(() => props.showTotal && rows.value.length > 1);
           <div class="flex min-w-0 items-center gap-1.5">
             <Icon
               name="lucide:arrow-right"
-              size="15"
+              size="0.9375rem"
               class="shrink-0 text-muted-foreground"
               aria-hidden="true"
             />

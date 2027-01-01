@@ -17,7 +17,8 @@ export interface SegmentedOption<T extends string | number = string | number> {
  * 單選切換。自動註冊名稱是 <UiSegmented>。
  *
  * 「幾個裡挑一個」的控件全部走這裡,頁面不要再各自手刻 .seg / .chip。
- *   segment(預設) 等寬的一條軌道,選中的那格填墨色
+ *   segment(預設) 等寬的一條軌道,選中的那格白底浮起、主色粗體字
+ *                 加 emphasis 則整格填主色(共同 / 個人這種一定要看清楚的切換)
  *   chips          會換行的膠囊;v-model 可以不等於任何選項(例如快捷日期),那就全部不選
  *
  *   <UiSegmented v-model="paymentMethod" aria-label="付款方式"
@@ -32,10 +33,13 @@ const props = withDefaults(defineProps<{
   /** 整組的無障礙名稱 */
   ariaLabel?: string;
   variant?: 'segment' | 'chips';
+  /** segment 選中的那格改成整格主色實心 */
+  emphasis?: boolean;
   disabled?: boolean;
 }>(), {
   ariaLabel: undefined,
   variant: 'segment',
+  emphasis: false,
   disabled: false,
 });
 
@@ -64,6 +68,9 @@ const ITEM_CLASS = {
   segment: 'w-full min-w-11 rounded-lg px-1 text-muted-foreground hover:bg-card/60',
   chips: 'w-auto max-w-full min-w-11 rounded-full border border-input bg-card px-3.5 text-foreground data-[state=on]:border-primary',
 } as const;
+
+/** 蓋掉 ScToggle 預設的「選中 = 實心主色」 */
+const RAISED_CLASS = 'data-[state=on]:bg-card data-[state=on]:font-bold data-[state=on]:text-primary data-[state=on]:shadow-sm data-[state=on]:hover:bg-card data-[state=on]:hover:text-primary';
 </script>
 
 <template>
@@ -84,6 +91,7 @@ const ITEM_CLASS = {
       :class="[
         'group/seg h-auto min-h-11 shrink flex-col gap-0 py-1 whitespace-normal',
         ITEM_CLASS[variant],
+        variant === 'segment' && !emphasis && RAISED_CLASS,
       ]"
     >
       <!-- segment 每格很窄(四格 + 圖示 + 圓標時),讓圖示和圓標換行,文字才不會被擠到消失 -->
@@ -91,7 +99,7 @@ const ITEM_CLASS = {
         class="flex max-w-full min-w-0 items-center justify-center gap-x-1.5"
         :class="variant === 'segment' && 'flex-wrap'"
       >
-        <Icon v-if="o.icon" :name="o.icon" size="16" class="shrink-0" aria-hidden="true" />
+        <Icon v-if="o.icon" :name="o.icon" size="1rem" class="shrink-0" aria-hidden="true" />
         <!-- chips 多半是人名,一行截斷;segment 的字是固定選項,寧可折成兩行也不要看不全 -->
         <span
           class="min-w-0 text-center leading-tight"
@@ -99,12 +107,16 @@ const ITEM_CLASS = {
         >{{ o.label }}</span>
         <span
           v-if="o.badge !== undefined && o.badge !== ''"
-          class="tnum shrink-0 rounded-full bg-foreground/8 px-1.5 text-[0.6875rem] leading-5 group-data-[state=on]/seg:bg-primary-foreground/20"
+          class="tnum shrink-0 rounded-full bg-foreground/8 px-1.5 text-[0.6875rem] leading-5 group-data-[state=off]/seg:text-foreground"
+          :class="variant === 'segment' && !emphasis
+            ? 'group-data-[state=on]/seg:bg-primary-soft'
+            : 'group-data-[state=on]/seg:bg-primary-foreground/10'"
         >{{ o.badge }}</span>
       </span>
       <span
         v-if="o.description"
-        class="line-clamp-2 max-w-full text-center text-[0.6875rem] leading-tight font-normal group-data-[state=on]/seg:opacity-80"
+        class="line-clamp-2 max-w-full text-center text-[0.6875rem] leading-tight font-normal"
+        :class="(variant !== 'segment' || emphasis) && 'group-data-[state=on]/seg:opacity-90'"
       >{{ o.description }}</span>
     </ScToggleGroupItem>
   </ScToggleGroup>

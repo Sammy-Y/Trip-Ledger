@@ -74,7 +74,7 @@ export default defineNuxtConfig({
       ],
       meta: [
         // 狀態列 / 網址列跟頁面底色(main.css 的 --background)同色;要和 manifest 的兩個顏色一起改
-        { name: 'theme-color', content: '#fafafa' },
+        { name: 'theme-color', content: '#f6f5f9' },
         // iOS 主畫面啟動時的狀態列樣式
         { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
         { name: 'apple-mobile-web-app-title', content: '旅帳' },
@@ -137,8 +137,8 @@ export default defineNuxtConfig({
       short_name: '旅帳',
       lang: 'zh-TW',
       display: 'standalone',
-      background_color: '#fafafa',
-      theme_color: '#fafafa',   // 要和 app.head 的 theme-color meta 一致
+      background_color: '#f6f5f9',
+      theme_color: '#f6f5f9',   // 要和 app.head 的 theme-color meta 一致
       icons: [
         { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
         { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },

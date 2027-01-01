@@ -89,7 +89,7 @@ const rows = computed(() => props.settlements.map((s) => {
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <p class="min-w-0 flex-auto text-sm font-medium break-words">
                 {{ r.from }}
-                <Icon name="lucide:arrow-right" size="14" class="mx-0.5 inline align-[-0.15em] text-muted-foreground" aria-hidden="true" />
+                <Icon name="lucide:arrow-right" size="0.875rem" class="mx-0.5 inline align-[-0.15em] text-muted-foreground" aria-hidden="true" />
                 <span class="sr-only">還給</span>
                 {{ r.to }}
               </p>

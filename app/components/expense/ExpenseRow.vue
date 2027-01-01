@@ -120,12 +120,12 @@ const settledLabel = computed(() => (
       <UiPersonAvatar :name="leadName || '?'" size="lg" />
       <span
         v-if="expense.settlement_round_id"
-        class="absolute -right-0.5 -bottom-0.5 grid size-[0.9375rem] place-items-center rounded-full bg-foreground text-background ring-2 ring-card"
+        class="absolute -right-0.5 -bottom-0.5 grid size-[0.9375rem] place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-card"
         role="img"
         :aria-label="settledLabel"
         :title="settledLabel"
       >
-        <Icon name="lucide:lock" size="9" />
+        <Icon name="lucide:lock" size="0.5625rem" />
       </span>
     </span>
 
@@ -152,7 +152,7 @@ const settledLabel = computed(() => (
       <span class="mt-1 flex items-center gap-1.5 text-xs leading-none text-muted-foreground lg:hidden">
         <span class="truncate py-px">{{ metaParts.join(' · ') }}</span>
         <span class="inline-flex shrink-0 items-center gap-0.5 text-[0.6875rem] whitespace-nowrap">
-          <Icon :name="method.icon" size="11" />
+          <Icon :name="method.icon" size="0.6875rem" />
           <span class="max-[359px]:sr-only">{{ method.label }}</span>
         </span>
       </span>
@@ -167,7 +167,7 @@ const settledLabel = computed(() => (
     </span>
     <span class="hidden min-w-0 lg:block">
       <span class="inline-flex items-center gap-0.5 text-[0.6875rem] whitespace-nowrap text-muted-foreground">
-        <Icon :name="method.icon" size="11" />
+        <Icon :name="method.icon" size="0.6875rem" />
         {{ method.label }}
       </span>
     </span>
@@ -178,7 +178,7 @@ const settledLabel = computed(() => (
 
     <Icon
       name="lucide:chevron-down"
-      size="16"
+      size="1rem"
       class="shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none"
       :class="expanded ? 'rotate-180' : ''"
       aria-hidden="true"

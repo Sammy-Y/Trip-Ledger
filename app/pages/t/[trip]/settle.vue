@@ -933,9 +933,7 @@ function sectionStatus(s: CurrencySection): string {
 <template>
   <div class="space-y-6 md:space-y-8">
     <!-- ───────── 頁首 ───────── -->
-    <UiSectionHeader
-      as="h2"
-      size="lg"
+    <UiPageHeader
       title="結算"
       description="誰要給誰多少錢。日幣和台幣各自結算,不會加在一起。"
     >
@@ -948,7 +946,7 @@ function sectionStatus(s: CurrencySection): string {
           @click="reload"
         />
       </template>
-    </UiSectionHeader>
+    </UiPageHeader>
 
     <!-- ───────── 載入 / 錯誤 ───────── -->
     <template v-if="firstLoad">
@@ -1125,7 +1123,7 @@ function sectionStatus(s: CurrencySection): string {
           <div v-if="s.pot" class="border-b bg-muted px-4 py-3">
             <UiStatRow>
               <template #label>
-                <Icon name="lucide:piggy-bank" size="14" class="shrink-0" aria-hidden="true" />
+                <Icon name="lucide:piggy-bank" size="0.875rem" class="shrink-0" aria-hidden="true" />
                 <span class="truncate font-semibold text-foreground">{{ potName }}{{ s.pot.remainingMinor < 0 ? '超支' : '還剩' }}</span>
               </template>
               <UiMoney :minor="Math.abs(s.pot.remainingMinor)" :currency="s.code" />
@@ -1170,7 +1168,7 @@ function sectionStatus(s: CurrencySection): string {
               v-if="s.settledNames.length"
               class="flex items-start gap-2 px-4 py-3 text-xs leading-relaxed text-muted-foreground"
             >
-              <Icon name="lucide:check" size="14" class="mt-0.5 shrink-0" aria-hidden="true" />
+              <Icon name="lucide:check" size="0.875rem" class="mt-0.5 shrink-0" aria-hidden="true" />
               <span>
                 <template v-if="s.nets.length">其他人在{{ s.label }}沒有未結的金額:</template>
                 <template v-else>所有人在{{ s.label }}都沒有未結的金額:</template>
@@ -1279,7 +1277,7 @@ function sectionStatus(s: CurrencySection): string {
                 <div class="min-w-0">
                   <p class="truncate text-sm leading-tight font-medium">{{ r.name }}</p>
                   <p v-if="r.unconverted > 0" class="mt-1 flex items-center gap-1 text-[0.6875rem] leading-none text-warn">
-                    <Icon name="lucide:triangle-alert" size="11" aria-hidden="true" />
+                    <Icon name="lucide:triangle-alert" size="0.6875rem" aria-hidden="true" />
                     <span><span class="tnum">{{ r.unconverted }}</span> 筆無匯率未計入</span>
                   </p>
                 </div>
@@ -1578,7 +1576,7 @@ function sectionStatus(s: CurrencySection): string {
 
         <ul class="space-y-2 pt-1">
           <li v-if="closeTarget.item_count" class="flex items-start gap-2">
-            <Icon name="lucide:stamp" size="15" class="mt-0.5 shrink-0" />
+            <Icon name="lucide:stamp" size="0.9375rem" class="mt-0.5 shrink-0" />
             <span>
               <span class="tnum">{{ closeTarget.item_count }}</span> 筆明細會被標記成
               「已列入第 <span class="tnum">{{ closeTarget.seq }}</span> 次結算」。
@@ -1587,7 +1585,7 @@ function sectionStatus(s: CurrencySection): string {
             </span>
           </li>
           <li v-if="closeRecorded.length" class="flex items-start gap-2">
-            <Icon name="lucide:coins" size="15" class="mt-0.5 shrink-0" />
+            <Icon name="lucide:coins" size="0.9375rem" class="mt-0.5 shrink-0" />
             <span>
               轉帳合計
               <span class="tnum font-medium text-foreground">
@@ -1602,7 +1600,7 @@ function sectionStatus(s: CurrencySection): string {
             只會讓人以為按下結算會動到信封裡的現金。
           -->
           <li class="flex items-start gap-2">
-            <Icon name="lucide:undo-2" size="15" class="mt-0.5 shrink-0" />
+            <Icon name="lucide:undo-2" size="0.9375rem" class="mt-0.5 shrink-0" />
             <span>按錯了可以在「結算歷史」撤銷,這一輪記下的轉帳會刪掉<template
               v-if="closeTarget.item_count"
             >、明細會回到還沒結算</template>。</span>
@@ -1651,7 +1649,7 @@ function sectionStatus(s: CurrencySection): string {
 
         <ul class="space-y-2">
           <li class="flex items-start gap-2">
-            <Icon name="lucide:trash-2" size="15" class="mt-0.5 shrink-0" />
+            <Icon name="lucide:trash-2" size="0.9375rem" class="mt-0.5 shrink-0" />
             <!-- 沒有轉帳的回合(只蓋章)不要寫「0 筆會被刪除」,那句話沒有意義 -->
             <span v-if="revertTarget.transfer_count">
               這一輪記下的 <span class="tnum">{{ revertTarget.transfer_count }}</span> 筆轉帳會被
@@ -1662,7 +1660,7 @@ function sectionStatus(s: CurrencySection): string {
             </span>
           </li>
           <li v-if="revertTarget.item_count" class="flex items-start gap-2">
-            <Icon name="lucide:rotate-ccw" size="15" class="mt-0.5 shrink-0" />
+            <Icon name="lucide:rotate-ccw" size="0.9375rem" class="mt-0.5 shrink-0" />
             <span>
               <span class="tnum">{{ revertTarget.item_count }}</span> 筆明細會回到
               <strong class="font-medium text-foreground">還沒結算</strong>,
@@ -1670,7 +1668,7 @@ function sectionStatus(s: CurrencySection): string {
             </span>
           </li>
           <li class="flex items-start gap-2">
-            <Icon name="lucide:shield-check" size="15" class="mt-0.5 shrink-0" />
+            <Icon name="lucide:shield-check" size="0.9375rem" class="mt-0.5 shrink-0" />
             <span>
               你自己按「標記已還款」記的還款、以及投入 / 退還{{ potName }}的紀錄
               <strong class="font-medium text-foreground">不會</strong>被動到 ——

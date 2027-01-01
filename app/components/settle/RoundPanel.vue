@@ -112,7 +112,7 @@ const stampOnly = computed(() => itemCount.value > 0 && recorded.value.length ==
           <!-- keep-mounted:收起來只是藏,不重建那一長串 -->
           <UiDisclosure v-if="itemCount" v-model:open="detailOpen" as="h5" keep-mounted content-class="pt-2">
             <template #trigger>
-              <Icon name="lucide:receipt-text" size="13" class="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <Icon name="lucide:receipt-text" size="0.8125rem" class="shrink-0 text-muted-foreground" aria-hidden="true" />
               <span class="text-xs font-semibold text-muted-foreground">要列入的明細</span>
               <ScBadge as="span" variant="neutral" class="tnum">{{ itemCount }} 筆</ScBadge>
             </template>

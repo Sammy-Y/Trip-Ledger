@@ -318,7 +318,7 @@ async function confirmDelete() {
       @update:open="toggleList"
     >
       <template #trigger>
-        <Icon name="lucide:arrow-left-right" size="15" class="shrink-0 text-muted-foreground" />
+        <Icon name="lucide:arrow-left-right" size="0.9375rem" class="shrink-0 text-muted-foreground" />
         <span class="min-w-0 truncate text-sm font-medium">換匯紀錄</span>
       </template>
       <template #meta>

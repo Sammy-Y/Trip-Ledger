@@ -70,7 +70,7 @@ const open = defineModel<boolean>('open', { default: false });
         </span>
         <Icon
           name="lucide:chevron-down"
-          size="16"
+          size="1rem"
           class="shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]/disclosure:rotate-180 motion-reduce:transition-none"
           aria-hidden="true"
         />

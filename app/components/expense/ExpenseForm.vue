@@ -717,7 +717,7 @@ function revealFocused(event: KeyboardEvent): void {
     <ScCard>
       <UiDisclosure v-model:open="detailsOpen" trigger-class="min-h-12 px-4" content-class="space-y-4 px-4 pb-4">
         <template #trigger>
-          <Icon name="lucide:calendar" size="16" class="shrink-0 text-muted-foreground" aria-hidden="true" />
+          <Icon name="lucide:calendar" size="1rem" class="shrink-0 text-muted-foreground" aria-hidden="true" />
           <span class="min-w-0 text-sm font-medium">
             <span
               class="tnum"
@@ -842,7 +842,7 @@ function revealFocused(event: KeyboardEvent): void {
       在 UiAppSheet(編輯支出)裡沒有分頁列,但要蓋住面板自己的底部留白,底色也是卡片色。
     -->
     <div
-      class="sticky bottom-[calc(57px+var(--safe-b))] z-20 bg-linear-to-t from-background from-70% to-transparent pt-3 pb-2 md:bottom-0
+      class="sticky bottom-[calc(var(--tab-bar-h)+var(--safe-b))] z-20 bg-linear-to-t from-background from-70% to-transparent pt-3 pb-2 md:bottom-0
              [[data-sheet-panel]_&]:-bottom-[calc(var(--safe-b)+1rem)] [[data-sheet-panel]_&]:from-card [[data-sheet-panel]_&]:pb-[calc(var(--safe-b)+0.75rem)]"
     >
       <!-- 錯誤跟著送出鈕走:表單很長,放在上面會按了沒反應 -->
@@ -862,8 +862,8 @@ function revealFocused(event: KeyboardEvent): void {
  * 用 scroll-margin 掛在欄位自己身上:不動 html 的 scroll-padding,離開這頁什麼都不會留下。
  */
 form :deep(:is(input, textarea, button:not([type='submit']), a, [tabindex])) {
-  scroll-margin-top: 4rem;
-  scroll-margin-bottom: calc(57px + var(--safe-b) + 4.5rem);
+  scroll-margin-top: 5.5rem;
+  scroll-margin-bottom: calc(var(--tab-bar-h) + var(--safe-b) + 4.5rem);
 }
 
 @media (min-width: 48rem) {

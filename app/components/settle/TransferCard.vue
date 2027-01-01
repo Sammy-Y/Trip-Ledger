@@ -52,7 +52,7 @@ const summary = computed(
         </div>
       </div>
 
-      <Icon name="lucide:arrow-right" size="16" class="shrink-0 text-muted-foreground" aria-hidden="true" />
+      <Icon name="lucide:arrow-right" size="1rem" class="shrink-0 text-muted-foreground" aria-hidden="true" />
 
       <div class="flex min-w-0 flex-1 items-center justify-end gap-2.5">
         <div class="min-w-0 text-right">

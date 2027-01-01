@@ -59,6 +59,9 @@ const formDefaults = computed(() => {
   return { ...d, payerId: meId.value };
 });
 
+// 這頁底部還黏著「記下這筆」,toast 要再往上讓,連續記帳時才不會點到它
+useHead({ htmlAttrs: { style: '--toast-clear: 4.75rem' } });
+
 const submitting = ref(false);
 const errorMessage = ref<string | null>(null);
 
@@ -167,12 +170,13 @@ async function onSubmit(payload: Record<string, unknown>) {
 
 <template>
   <div class="mx-auto w-full max-w-2xl">
-    <div class="mb-4 flex items-baseline gap-2">
-      <UiSectionHeader as="h1" title="記一筆" />
-      <span v-if="savedCount" class="shrink-0 text-xs text-muted-foreground">
-        這一輪已記 <span class="tnum font-semibold">{{ savedCount }}</span> 筆
-      </span>
-    </div>
+    <UiPageHeader title="記一筆" class="mb-4">
+      <template #action>
+        <span v-if="savedCount" class="text-xs text-muted-foreground">
+          這一輪已記 <span class="tnum font-semibold">{{ savedCount }}</span> 筆
+        </span>
+      </template>
+    </UiPageHeader>
 
     <UiLoadingBlock v-if="pending && !members.length" :rows="6" />
 

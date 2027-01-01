@@ -40,7 +40,7 @@ withDefaults(defineProps<{
       :class="dense ? 'size-11 rounded-xl' : 'size-14 rounded-2xl'"
       aria-hidden="true"
     >
-      <Icon :name="icon" :size="dense ? '20' : '24'" />
+      <Icon :name="icon" :size="dense ? '1.25rem' : '1.5rem'" />
     </ScEmptyMedia>
 
     <ScEmptyTitle class="font-semibold text-balance" :class="dense ? 'text-sm' : 'text-base'">

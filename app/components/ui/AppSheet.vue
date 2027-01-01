@@ -178,7 +178,7 @@ function onPointerDownOutside(event: PointerDownOutsideEvent): void {
                 class="-mr-2 flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none transition hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95"
                 aria-label="關閉"
               >
-                <Icon name="lucide:x" size="20" />
+                <Icon name="lucide:x" size="1.25rem" />
               </DialogClose>
             </div>
             <!-- 沒有標題也要給對話框一個名字 -->
