@@ -79,6 +79,8 @@
   --color-debit-foreground: var(--debit-foreground);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
+  --color-warn-surface: var(--warn-surface);
+  --color-warn-line: var(--warn-line);
   --color-warn-foreground: var(--warn-foreground);
   --color-primary-soft: var(--primary-soft);
   --color-primary-soft-foreground: var(--primary-soft-foreground);
@@ -165,6 +167,9 @@
     --credit-soft:            color-mix(in srgb, var(--credit) 10%, white);
     --debit-soft:             color-mix(in srgb, var(--debit) 10%, white);
     --warn-soft:              color-mix(in srgb, var(--warn) 10%, white);
+    /* 整張卡片的提醒底色與框。用 warn 直接調淡會變成米灰,看不出是提醒 */
+    --warn-surface:           #fff7ed;
+    --warn-line:              #fed7aa;
 
     --safe-b:                 env(safe-area-inset-bottom, 0px);
     /* 手機底部導覽的高度(不含安全區)。要閃開它的東西(送出鈕、toast)都用這個 */

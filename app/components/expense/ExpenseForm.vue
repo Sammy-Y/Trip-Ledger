@@ -19,18 +19,30 @@
  *    刻意不複製一份「編輯版表單」—— 兩邊的驗證、試算、公費規則必須永遠一致,
  *    分成兩份的那一刻就注定會有一邊先壞掉。送出的 payload 兩邊完全相同
  *    (PATCH 是整筆取代語意),差別只在呼叫端打 POST 還是 PATCH。
+ *
+ * 排版由 layout 決定:'page'(記一筆頁)在寬螢幕分成三欄、全部攤開;
+ * 'sheet'(支出頁的編輯面板)和手機一樣是單欄,分攤與日期各收成一列。
  */
+import { createReusableTemplate, useMediaQuery } from '@vueuse/core';
 import type { Kind, PaymentMethod, Member, Expense } from '~~/shared/types';
 import { toMinor, fromMinor, formatMoney, EXPONENT, CURRENCY_LABEL, CURRENCY_SYMBOL } from '~~/shared/money';
 import { previewShares, splitEqually } from '~~/shared/split';
 import type { EntryDefaults } from '~/composables/useEntryDefaults';
 import { todayLocal, yesterdayLocal } from '~/lib/date';
+import { categoryStyle } from '~/lib/category';
 import { placeholderDescription } from '~/lib/expense';
 import { parseAmount } from '@/components/shadcn/input/number';
 import type { PayerDraft } from './PayerEditor.vue';
 import type { SplitDraft } from './SplitEditor.vue';
+import EntrySummary, { type SummaryLine } from './EntrySummary.vue';
 
 const props = defineProps<{
+  /** 排版。預設 'sheet':面板裡永遠單欄 */
+  layout?: 'page' | 'sheet';
+  /** 共同 / 個人切換要搬去哪裡(頁面標題列的 CSS 選擇器)。不給就放在表單最上面 */
+  kindTarget?: string;
+  /** 我手上的現金(幣別 → 最小單位)。null / 沒有該幣別 = 不知道,摘要不顯示 */
+  myCash?: { memberId: string; left: Record<string, number> } | null;
   members: Member[];
   baseCurrency: string;
   /** 換匯加成的預設值(%),來自 server 設定 */
@@ -82,6 +94,10 @@ const detailsOpen = ref(false);
 const note = ref('');
 const fxOverride = ref<number | null>(null);
 const showAdvanced = ref(false);
+/** 「誰要分攤」那一列有沒有展開(單欄排版) */
+const splitOpen = ref(false);
+/** 自訂分類的輸入框有沒有打開(單欄排版) */
+const customOpen = ref(false);
 
 const payers = ref<PayerDraft[]>([]);
 const split = ref<SplitDraft>({ mode: 'equal', members: [], shares: {}, amounts: {} });
@@ -167,15 +183,14 @@ watch([fromPot, pot, people, kind], () => {
 });
 
 /**
- * 「誰付的錢」可以挑誰 —— **只有真人**。
+ * 「誰付的錢」的成員名單 —— **只有真人**。
  *
- * 公費要付錢走下面那個「這筆從{公費}付」的開關,不在人名列裡挑。
- * 兩個入口並存的時候,公費會以一顆和真人長得一模一樣的 chip 出現在付款人列中,
- * 使用者只能從名字猜出它不是人;而且挑了它之後分攤欄仍然要自己填,
- * 做出來的東西和開關做的並不一樣(開關會連分攤一起鎖成全員均分)。
- * 同一件事有兩條會得到不同結果的路徑,那條沒有護欄的就是純粹的多餘。
+ * 公費在付款人列的最後面是另一顆綠色的 chip(PayerEditor 的 pot),
+ * 它不是一個「人選」,而是直接切換 fromPot:付款人是公費、分攤鎖成全員均分。
+ * 只有這一條路徑。如果公費混在成員名單裡當一般付款人挑,分攤欄仍然要自己填,
+ * 同一件事就有兩條結果不同的走法,其中一條沒有護欄。
  *
- * 唯一的例外是「這筆帳現在真的掛在公費名下、但開關沒開」——
+ * 唯一的例外是「這筆帳現在真的掛在公費名下、但 fromPot 沒開」——
  * 也就是多人墊款其中一位是公費(只有直接打 API 造得出來)。名單裡不放它的話,
  * PayerEditor 的成員 watcher 會把它從草稿裡默默刪掉,使用者一進編輯
  * 就看到「還差 X 沒有人認」,而畫面上完全看不出少的是誰。
@@ -346,6 +361,8 @@ function startNextEntry(): void {
   fxOverride.value = null;
   showAdvanced.value = false;
   detailsOpen.value = false;
+  splitOpen.value = false;
+  customOpen.value = false;
   alignToToday();
   // 手機上點完送出鍵盤會收起來,focus 回金額欄可以直接接著打下一筆。
   nextTick(() => amountField.value?.focus());
@@ -426,7 +443,7 @@ const markupHint = computed(() => {
   if (!isForeign.value) return '';
   if (!pct) {
     return paymentMethod.value === 'cash'
-      ? '直接用當日中價換算,不加計價差(現金出發前就換好了)。'
+      ? '直接用當日中價換算,不加價差。'
       : '不加計任何手續費,直接用當日中價換算。';
   }
   return `換算時在當日中價上加 ${pct}% —— ${
@@ -480,6 +497,129 @@ const potAfter = computed<number | null>(() =>
 function potAmountText(minor: number): string {
   return minor < 0 ? `超支 ${formatMoney(-minor, currency.value)}` : `還剩 ${formatMoney(minor, currency.value)}`;
 }
+
+// ── 排版 ────────────────────────────────────────────────────
+const [DefineKind, ReuseKind] = createReusableTemplate();
+const [DefineText, ReuseText] = createReusableTemplate();
+const [DefineSplit, ReuseSplit] = createReusableTemplate();
+const [DefineWhenPay, ReuseWhenPay] = createReusableTemplate();
+const [DefineFx, ReuseFx] = createReusableTemplate();
+const [DefineSubmit, ReuseSubmit] = createReusableTemplate();
+
+const isLarge = useMediaQuery('(min-width: 64rem)');
+/** 寬螢幕的記一筆頁:分欄、全部攤開、送出鈕放在摘要卡裡 */
+const wide = computed(() => props.layout === 'page' && isLarge.value);
+
+const kindOptions = computed(() => {
+  // 標題列裡的小切換:窄螢幕只放兩個字
+  if (props.kindTarget) {
+    return wide.value
+      ? [{ value: 'shared' as const, label: '共同花費' }, { value: 'personal' as const, label: '個人花費' }]
+      : [{ value: 'shared' as const, label: '共同' }, { value: 'personal' as const, label: '個人' }];
+  }
+  return [
+    { value: 'shared' as const, label: '共同花費', description: '要分攤' },
+    { value: 'personal' as const, label: '個人花費', description: '只算我的' },
+  ];
+});
+
+// ── 分類 ──
+const customCategory = computed(() => !!category.value && !props.categories?.includes(category.value));
+// 已經有自訂值(編輯舊帳)就要看得到。打開後不跟著內容收起,不然刪到一半輸入框會消失
+watch(customCategory, (yes) => { if (yes) customOpen.value = true; }, { immediate: true });
+const showCustomInput = computed(() => wide.value || customOpen.value || !props.categories?.length);
+
+// ── 名字與分攤摘要 ──
+const nameOf = (id: string) => props.members.find((m) => m.id === id)?.name ?? '未知成員';
+
+/** 公費付的分攤是哪些人。新記的一定是全員;編輯舊帳可能只有部分人,要照實寫 */
+const potSharers = computed(() => {
+  const ids = split.value.mode === 'equal' ? split.value.members : Object.keys(splitPreview.value);
+  const names = ids.map(nameOf).join('、');
+  const how = split.value.mode === 'equal' ? '均分' : '指定金額';
+  return ids.length === people.value.length
+    ? { all: true, text: `全部 ${ids.length} 人${how}` }
+    : { all: false, text: `${ids.length} 人${how}:${names}` };
+});
+
+const splitRow = computed<{ text: string; warn: boolean }>(() => {
+  const all = people.value.length;
+  if (fromPot.value) {
+    const { all: everyone, text } = potSharers.value;
+    return { text: `${text}(${pot.value?.name}付${everyone ? ',固定' : ''})`, warn: false };
+  }
+  if (split.value.mode === 'equal') {
+    const ids = split.value.members;
+    if (!ids.length) return { text: '還沒選誰要分攤', warn: true };
+    if (ids.length === all) return { text: `全部 ${all} 人均分`, warn: false };
+    return { text: `${ids.length} 人均分:${ids.map(nameOf).join('、')}`, warn: false };
+  }
+  if (amountMinor.value && splitDiffMinor.value !== 0) {
+    const diff = splitDiffMinor.value;
+    return {
+      text: `指定金額,${diff > 0 ? '還差' : '超出'} ${formatMoney(Math.abs(diff), currency.value)}`,
+      warn: true,
+    };
+  }
+  const count = Object.keys(splitPreview.value).length;
+  return { text: count ? `指定金額 · ${count} 人` : '指定金額', warn: false };
+});
+
+/** 「這筆會這樣記」。數字全部來自上面那幾份試算,這裡只排版 */
+const summaryLines = computed<SummaryLine[]>(() => {
+  if (amountMinor.value <= 0) return [];
+  const money = (minor: number) => formatMoney(minor, currency.value);
+  const out: SummaryLine[] = [];
+
+  for (const p of payers.value) {
+    const minor = p.amount == null
+      ? (payers.value.length === 1 ? amountMinor.value : 0)
+      : toMinor(p.amount, currency.value);
+    if (p.member_id && minor > 0) out.push({ label: `${nameOf(p.member_id)} 付`, value: money(minor) });
+  }
+
+  if (kind.value === 'personal') {
+    out.push({ label: '只算自己的,不分攤', value: '' });
+  }
+  else {
+    const entries = Object.entries(splitPreview.value);
+    const first = entries[0]?.[1];
+    // 除不盡或指定金額時逐人列:寫「各分攤」就會有人對不上
+    if (split.value.mode === 'equal' && first != null && entries.every(([, v]) => v === first)) {
+      out.push({ label: `${entries.length} 人各分攤`, value: money(first) });
+    }
+    else {
+      for (const m of people.value) {
+        const v = splitPreview.value[m.id];
+        if (v != null) out.push({ label: `${m.name} 分攤`, value: money(v) });
+      }
+    }
+  }
+
+  const single = payers.value.length === 1 ? payers.value[0]!.member_id : null;
+  const cashLeft = props.myCash?.left[currency.value];
+  if (paymentMethod.value === 'cash' && single && single === props.myCash?.memberId && cashLeft != null) {
+    const after = cashLeft - amountMinor.value;
+    out.push(after >= 0
+      ? { label: '記完我的現金還剩', value: money(after) }
+      // 負號和金額不能拆成兩行
+      : { label: '記完我的現金變成(可能有換匯或提款還沒記)', value: `-\u2060${money(-after)}`, tone: 'warn' });
+  }
+  if (potAfter.value != null) {
+    out.push(potAfter.value >= 0
+      ? { label: `記完${pot.value?.name}還剩`, value: money(potAfter.value) }
+      : { label: `記完${pot.value?.name}會超支`, value: money(-potAfter.value), tone: 'warn' });
+  }
+  return out;
+});
+
+const potChipLabel = computed(() => {
+  const name = pot.value?.name ?? '公費';
+  if (potLeft.value == null) return name;
+  return potLeft.value < 0
+    ? `${name}(超支 ${formatMoney(-potLeft.value, currency.value)})`
+    : `${name}(剩 ${formatMoney(potLeft.value, currency.value)})`;
+});
 
 // ── 編輯:把既有支出預填回表單 ────────────────────────────────
 const submitText = computed(() => props.submitLabel || '記下這筆');
@@ -590,7 +730,7 @@ function applyInitial(src: Expense): void {
    * 「公費付、全員均分」—— 猜錯(公費付但只有兩個人分攤)等於在使用者
    * 沒動手的情況下改掉他的帳。那個顧慮是對的,但關掉開關的代價更大:
    * 付款人選單現在只放真人(見 payerChoices),開關關著的話這筆帳的付款人
-   * 就變成一個選單裡不存在的選項,而畫面上還同時顯示「這筆從公費付」沒有勾。
+   * 就變成一個選單裡不存在的選項,而公費那顆 chip 卻沒有亮起來。
    *
    * 所以改成「打開開關,但擋掉那一次改寫」——potSyncSuspended 讓連動的
    * watcher 跳過這一拍,載進來的 payers / shares 原封不動。使用者不動手的話
@@ -619,6 +759,20 @@ watch(() => props.initial, (src) => {
 }, { immediate: true });
 
 /**
+ * 收起來的分攤列(keep-mounted)裡有填錯的數字時,瀏覽器會擋下送出,卻沒辦法在
+ * 看不到的欄位上顯示提示 —— 使用者只覺得按了沒反應。這裡把它展開,再請瀏覽器重講一次。
+ * invalid 事件不會冒泡,所以要用 capture 接。
+ */
+function revealInvalid(event: Event): void {
+  const field = event.target as HTMLInputElement;
+  // 瀏覽器只指出第一個錯的欄位;它本來就看得到的話不用插手
+  if (splitOpen.value || field.checkVisibility() || field !== field.form?.querySelector('input:invalid')) return;
+  splitOpen.value = true;
+  // 等收合區真的顯示出來才指得到它
+  nextTick(() => requestAnimationFrame(() => field.reportValidity()));
+}
+
+/**
  * Tab 走到的欄位捲到黏底區之外(距離見下面的 scroll-margin)。瀏覽器聚焦時的自動捲動不夠:
  * 多行欄位只保證游標那一行看得到。只掛在按鍵上,滑鼠和觸控點欄位不會跳。
  */
@@ -628,114 +782,53 @@ function revealFocused(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <form class="space-y-4" @submit.prevent="onSubmit" @keyup.tab="revealFocused">
-    <!-- 共同 / 個人:雙軌帳本的入口,放最上面 -->
-    <UiSegmented
-      v-model="kind"
-      aria-label="花費類型"
-      :options="[
-        { value: 'shared', label: '共同花費', description: '要分攤' },
-        { value: 'personal', label: '個人花費', description: '只算我的' },
-      ]"
-    />
-
-    <!-- 金額:櫃檯前最確定的一個數字,放最前面、字最大 -->
-    <ScCard class="p-4">
-      <div class="mb-2 flex items-center justify-between gap-3">
-        <ScLabel :for="amountId" class="leading-5 text-muted-foreground">
-          金額 <span class="text-debit">*</span>
-        </ScLabel>
-        <UiAppSelect v-model="currency" :options="currencyOptions" size="sm" aria-label="幣別" />
-      </div>
-      <div class="relative">
-        <span
-          class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-muted-foreground"
-          aria-hidden="true"
-        >{{ CURRENCY_SYMBOL[currency] }}</span>
-        <ScInput
-          :id="amountId"
-          ref="amountField"
-          type="number"
-          inputmode="decimal"
-          :step="amountStep"
-          placeholder="0"
-          required
-          :model-value="amountInput"
-          class="tnum h-16 pr-3 pl-14 text-right text-4xl font-semibold tracking-tight md:text-4xl"
-          @update:model-value="amountInput = parseAmount($event)"
-        />
-      </div>
-    </ScCard>
-
-    <!-- ── 公費:一鍵套用「公費付錢、全員均分」 ── -->
-    <ScCard v-if="kind === 'shared' && pot" class="px-4 py-2">
-      <UiToggleRow
-        v-model="fromPot"
-        :label="`這筆從${pot.name}付`"
-        :description="`付款人設為${pot.name},並由 ${people.length} 位成員均分。`"
+  <form
+    :class="wide ? 'grid flex-1 grid-cols-2 items-stretch gap-5 xl:grid-cols-3' : 'flex flex-col gap-3'"
+    @submit.prevent="onSubmit" @keyup.tab="revealFocused" @invalid.capture="revealInvalid"
+  >
+    <!-- 窄版與寬版放在不同位置的區塊,先定義一次 -->
+    <DefineKind>
+      <UiSegmented
+        v-model="kind"
+        emphasis
+        aria-label="花費類型"
+        :class="kindTarget && (wide ? 'w-64' : 'w-32')"
+        :options="kindOptions"
       />
-      <p v-if="potLeft !== null" class="tnum pb-2 pl-8 text-xs text-muted-foreground">
-        {{ pot.name }}{{ CURRENCY_LABEL[currency] ?? currency }}{{ potAmountText(potLeft) }}<template
-          v-if="potAfter !== null && potAfter >= 0"
-        >,記完{{ potAmountText(potAfter) }}</template>
-      </p>
-      <UiNotice v-if="potAfter !== null && potAfter < 0" variant="inline" tone="warn" class="pb-2 pl-8">
-        超過{{ pot.name }}剩下的錢,記完會{{ potAmountText(potAfter) }}。仍然可以送出。
-      </UiNotice>
-      <UiNotice v-if="fromPot" variant="inline" class="pb-2">
-        付款人與分攤已鎖定。{{ pot.name }}本身不分攤 ——
-        它是出錢的一方,剩多少會在「總覽」算出來。
-      </UiNotice>
-    </ScCard>
+    </DefineKind>
 
-    <ExpensePayerEditor
-      v-if="!fromPot"
-      v-model="payers" :members="payerChoices" :currency="currency"
-      :amount-minor="amountMinor" :summary="payerSummary"
-      :single-only="kind === 'personal'"
-      :title="kind === 'personal' ? '這筆是誰花的' : undefined" />
+    <DefineText>
+      <UiAppField v-model="description" label="說明(選填)" placeholder="例如:3/8 吃飯" />
+      <UiAppField v-model="note" label="備註" type="textarea" placeholder="選填" />
+    </DefineText>
 
-    <ScCard class="space-y-4 p-4">
-      <UiAppField
-        v-model="description" label="說明(選填)"
-        placeholder="例如:3/8 吃飯" />
+    <DefineSplit>
+      <ExpenseSplitEditor
+        v-if="!fromPot"
+        v-model="split" :members="people" :currency="currency"
+        :amount-minor="amountMinor" :preview="splitPreview"
+        :sum-minor="splitSumMinor" :diff-minor="splitDiffMinor"
+        :recent-groups="recentGroups" :hide-title="!wide" />
+      <!-- 公費模式:不給編輯,但要看得到結果,不然是黑箱 -->
+      <div v-else>
+        <h3 class="text-base font-bold">每人分攤</h3>
+        <ul class="mt-2">
+          <UiStatRow v-for="m in people" :key="m.id" as="li" :label="m.name">
+            <UiMoney :minor="splitPreview[m.id] ?? 0" :currency="currency" size="sm" />
+          </UiStatRow>
+        </ul>
+      </div>
+    </DefineSplit>
 
-      <UiFieldGroup label="分類">
-        <UiQuickChips
-          v-if="categories?.length"
-          class="mb-2"
-          aria-label="常用分類"
-          :options="categories.map((c) => ({ value: c, label: c }))"
-          :selected="category"
-          @pick="(v) => (category = category === v ? '' : v)"
-        />
-        <UiAppField v-model="category" aria-label="分類" placeholder="餐飲 / 交通 / 購物(選填)" />
-      </UiFieldGroup>
-    </ScCard>
-
-    <!-- 日期・付款方式收成一列:摘要一直看得到日期,記錯天才會發現 -->
-    <ScCard>
-      <UiDisclosure v-model:open="detailsOpen" trigger-class="min-h-12 px-4" content-class="space-y-4 px-4 pb-4">
-        <template #trigger>
-          <Icon name="lucide:calendar" size="1rem" class="shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span class="min-w-0 text-sm font-medium">
-            <span
-              class="tnum"
-              :class="!hasDate ? 'font-semibold text-debit' : spentAt !== today && 'font-semibold text-warn'"
-            >{{ dateLabel }}</span>
-            <span class="inline-block text-muted-foreground">・{{ paymentMethod === 'card' ? '刷卡' : '現金' }}</span>
-            <span
-              v-if="feeLabel" class="inline-block"
-              :class="markupInvalid ? 'font-semibold text-debit' : 'text-muted-foreground'"
-            >・{{ feeLabel }}</span>
-          </span>
-        </template>
-
-        <div class="space-y-2">
-          <UiAppField v-model="pickedDate" label="日期" type="date" />
+    <DefineWhenPay>
+      <div :class="wide ? 'space-y-3' : 'space-y-4'">
+        <!-- 寬螢幕併成一行:省下的高度讓送出鈕留在第一屏 -->
+        <div :class="wide ? 'flex items-end gap-2' : 'space-y-2'">
+          <UiAppField v-model="pickedDate" label="日期" type="date" :class="wide && 'min-w-0 flex-1'" />
           <UiSegmented
             v-model="dateChip"
             variant="chips"
+            :class="wide && 'w-auto shrink-0'"
             aria-label="日期快選"
             :options="[{ value: today, label: '今天' }, { value: yesterday, label: '昨天' }]"
           />
@@ -753,10 +846,13 @@ function revealFocused(event: KeyboardEvent): void {
         </UiFieldGroup>
 
         <!-- 換算誤差要講清楚,不要讓使用者以為這是精準金額 -->
-        <p v-if="isForeign && !hasOverride" class="text-xs leading-relaxed text-muted-foreground">
+        <!-- 寬螢幕的現金:下面價差欄的說明講的是同一件事,省掉這段 -->
+        <p
+          v-if="isForeign && !hasOverride" class="text-xs leading-relaxed text-muted-foreground"
+          :class="wide && paymentMethod === 'cash' && 'hidden'"
+        >
           <template v-if="paymentMethod === 'card'">
-            刷卡以「店家請款日」的匯率計價,通常在消費後數日至數週。系統先用當日中價加計手續費估算,
-            實際金額以銀行帳單為準 —— 收到帳單後可用下方的「覆寫匯率」回填正確數字。
+            刷卡的匯率以店家請款日為準,這裡先用當日中價估算;收到帳單後可用「自訂匯率」回填。
           </template>
           <template v-else>
             現金直接用當日中價換算,不加計價差 —— 出發前換好的現金,成本在換鈔當下就固定了。
@@ -788,40 +884,19 @@ function revealFocused(event: KeyboardEvent): void {
           <p class="mt-1.5 text-xs leading-relaxed text-muted-foreground">
             {{ markupHint }}
             <template v-if="paymentMethod === 'card' && !markupTouched">
-              台灣的 Visa / Mastercard / JCB 多為 1.5%(AmEx 約 2%),你的卡不同的話直接改。
+              Visa / Mastercard / JCB 多為 1.5%(AmEx 約 2%)。
             </template>
             <template v-else-if="paymentMethod === 'cash' && !markupTouched">
-              在當地 ATM 提領或臨櫃換鈔才有價差,那種情況填進來。
+              在當地提款或換鈔才需要填。
             </template>
           </p>
         </UiFieldGroup>
-      </UiDisclosure>
-    </ScCard>
-
-    <ExpenseSplitEditor
-      v-if="kind === 'shared' && !fromPot"
-      v-model="split" :members="people" :currency="currency"
-      :amount-minor="amountMinor" :preview="splitPreview"
-      :sum-minor="splitSumMinor" :diff-minor="splitDiffMinor"
-      :recent-groups="recentGroups" />
-
-    <UiNotice v-else-if="kind === 'personal'" icon="lucide:user">
-      個人花費不分攤,全額算在付款人自己頭上。
-    </UiNotice>
-
-    <!-- 公費模式:不給編輯,但要看得到結果,不然是黑箱 -->
-    <ScCard v-else-if="fromPot" class="p-4">
-      <UiSectionHeader size="sm" title="每人分攤" />
-      <ul class="mt-2">
-        <UiStatRow v-for="m in people" :key="m.id" as="li" :label="m.name">
-          <UiMoney :minor="splitPreview[m.id] ?? 0" :currency="currency" size="sm" />
-        </UiStatRow>
-      </ul>
-    </ScCard>
+      </div>
+    </DefineWhenPay>
 
     <!-- 進階:匯率覆寫。收合起來,因為多數時候不需要 -->
-    <ScCard v-if="isForeign">
-      <UiDisclosure v-model:open="showAdvanced" title="進階:自訂匯率" trigger-class="min-h-12 px-4" content-class="space-y-2 px-4 pb-4">
+    <DefineFx>
+      <UiDisclosure v-model:open="showAdvanced" title="進階:自訂匯率" trigger-class="min-h-11" content-class="space-y-2 pt-1">
         <UiAppField
           v-model="fxOverride" type="number" step="0.000001"
           :label="`1 ${currency} = ? ${baseCurrency}`" placeholder="留空則用當日匯率"
@@ -830,21 +905,9 @@ function revealFocused(event: KeyboardEvent): void {
           收到信用卡帳單後,可以用帳單上的實際匯率回填,這筆的換算金額就會精準。
         </p>
       </UiDisclosure>
-    </ScCard>
+    </DefineFx>
 
-    <UiAppField v-model="note" label="備註" type="textarea" placeholder="選填" />
-
-    <!-- 差額要在送出前就講明白,不要讓 server 的 400 來打臉 -->
-    <UiNotice v-if="problems.length" tone="warn" :items="problems" />
-
-    <!--
-      黏在底部,拇指可及。手機的頁面上要停在分頁列之上;
-      在 UiAppSheet(編輯支出)裡沒有分頁列,但要蓋住面板自己的底部留白,底色也是卡片色。
-    -->
-    <div
-      class="sticky bottom-[calc(var(--tab-bar-h)+var(--safe-b))] z-20 bg-linear-to-t from-background from-70% to-transparent pt-3 pb-2 md:bottom-0
-             [[data-sheet-panel]_&]:-bottom-[calc(var(--safe-b)+1rem)] [[data-sheet-panel]_&]:from-card [[data-sheet-panel]_&]:pb-[calc(var(--safe-b)+0.75rem)]"
-    >
+    <DefineSubmit>
       <!-- 錯誤跟著送出鈕走:表單很長,放在上面會按了沒反應 -->
       <div v-if="errorMessage" class="mb-2 rounded-xl bg-card">
         <UiNotice tone="debit">{{ errorMessage }}</UiNotice>
@@ -852,7 +915,197 @@ function revealFocused(event: KeyboardEvent): void {
       <UiAppButton type="submit" variant="primary" size="lg" block icon="lucide:check" :disabled="!canSubmit" :loading="submitting">
         {{ submitText }}
       </UiAppButton>
+    </DefineSubmit>
+
+    <!-- 共同 / 個人:雙軌帳本的入口。記一筆頁放在標題列右側 -->
+    <Teleport v-if="kindTarget" defer :to="kindTarget">
+      <ReuseKind />
+    </Teleport>
+    <ReuseKind v-else />
+
+    <!-- ── 左欄:這一筆是什麼 ── -->
+    <div :class="wide ? 'flex min-w-0 flex-col gap-5' : 'contents'">
+      <!-- 金額:櫃檯前最確定的一個數字,放最前面、字最大 -->
+      <UiPanel>
+        <div class="flex items-center justify-between gap-3">
+          <ScLabel :for="amountId" class="leading-5 font-bold">
+            金額 <span class="text-debit">*</span>
+          </ScLabel>
+          <!-- 寬螢幕收掉上下高度,三欄的標題才會對齊 -->
+          <UiAppSelect v-model="currency" :options="currencyOptions" size="sm" class="lg:-my-2.5" aria-label="幣別" />
+        </div>
+        <div class="relative">
+          <span
+            class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-base text-muted-foreground"
+            aria-hidden="true"
+          >{{ CURRENCY_SYMBOL[currency] }}</span>
+          <ScInput
+            :id="amountId"
+            ref="amountField"
+            type="number"
+            inputmode="decimal"
+            :step="amountStep"
+            placeholder="0"
+            required
+            :model-value="amountInput"
+            class="tnum h-14 border-2 border-primary pr-3.5 pl-14 text-right text-3xl font-bold tracking-tight md:text-4xl xl:h-18"
+            @update:model-value="amountInput = parseAmount($event)"
+          />
+        </div>
+
+        <div class="flex flex-wrap gap-1.5" role="group" aria-label="分類">
+          <button
+            v-for="c in categories ?? []"
+            :key="c"
+            type="button"
+            class="min-h-11 max-w-full min-w-11 cursor-pointer truncate rounded-full border-2 px-2 text-[0.8125rem] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            :class="[categoryStyle(c).tone, category === c ? 'border-current font-bold' : 'border-transparent']"
+            :aria-pressed="category === c"
+            @click="category = category === c ? '' : c; customOpen = false"
+          >
+            {{ c }}
+          </button>
+          <button
+            v-if="!wide && categories?.length"
+            type="button"
+            class="min-h-11 max-w-full min-w-11 cursor-pointer truncate rounded-full border border-dashed border-input px-2 text-[0.8125rem] text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            :class="customCategory && 'border-solid border-primary font-bold text-primary'"
+            :aria-expanded="showCustomInput"
+            :aria-label="customCategory ? `自訂分類:${category}` : undefined"
+            @click="customOpen = !customOpen"
+          >
+            <!-- 收起輸入框之後,填了什麼還是要看得到 -->
+            {{ customCategory ? category : '自訂' }}
+          </button>
+        </div>
+        <UiAppField
+          v-if="showCustomInput"
+          v-model="category"
+          :label="wide ? '自訂分類' : undefined"
+          aria-label="自訂分類"
+          placeholder="自己打一個分類(選填)"
+        />
+      </UiPanel>
+
+      <UiPanel v-if="wide" grow>
+        <ReuseText />
+      </UiPanel>
     </div>
+
+    <!-- ── 中欄:誰付、誰分攤 ── -->
+    <div :class="wide ? 'flex min-w-0 flex-col gap-5' : 'contents'">
+      <UiPanel :grow="wide">
+        <ExpensePayerEditor
+          v-model="payers" :members="payerChoices" :currency="currency"
+          :amount-minor="amountMinor" :summary="payerSummary"
+          :single-only="kind === 'personal'"
+          :title="kind === 'personal' ? '這筆是誰花的' : undefined"
+          :pot="kind === 'shared' ? pot : null"
+          :pot-label="potChipLabel"
+          :pot-selected="fromPot"
+          @update:pot-selected="fromPot = $event" />
+
+        <UiNotice v-if="potAfter !== null && potAfter < 0" variant="inline" tone="warn">
+          超過{{ pot?.name }}剩下的錢,記完會{{ potAmountText(potAfter) }}。仍然可以送出。
+        </UiNotice>
+        <UiNotice v-if="fromPot" variant="inline">
+          付款人與分攤已鎖定,{{ potSharers.text }}。{{ pot?.name }}本身不分攤 ——
+          它是出錢的一方,剩多少會在「總覽」算出來。
+        </UiNotice>
+
+        <UiNotice v-if="kind === 'personal'" icon="lucide:user">
+          個人花費不分攤,全額算在付款人自己頭上。
+        </UiNotice>
+
+        <template v-if="wide">
+          <div v-if="kind === 'shared'" class="border-t pt-4">
+            <ReuseSplit />
+          </div>
+        </template>
+
+        <!-- 單欄:分攤、日期與付款方式各收成一列,原地展開 -->
+        <div v-else class="-mb-2 divide-y border-t">
+          <UiDisclosure
+            v-if="kind === 'shared'" v-model:open="splitOpen" keep-mounted
+            trigger-class="min-h-12" content-class="pb-3"
+          >
+            <template #trigger>
+              <span class="min-w-0 truncate text-sm font-medium" :class="splitRow.warn && 'font-semibold text-warn'">
+                {{ splitRow.text }}
+              </span>
+            </template>
+            <template #meta>
+              <span class="text-sm font-semibold text-primary">{{ fromPot ? '看分攤' : '改分攤' }}</span>
+            </template>
+            <ReuseSplit />
+          </UiDisclosure>
+
+          <!-- 摘要一直看得到日期,記錯天才會發現 -->
+          <UiDisclosure v-model:open="detailsOpen" trigger-class="min-h-12" content-class="pt-1 pb-3">
+            <template #trigger>
+              <span class="min-w-0 text-sm font-medium">
+                <span
+                  class="tnum"
+                  :class="!hasDate ? 'font-semibold text-debit' : spentAt !== today && 'font-semibold text-warn'"
+                >{{ dateLabel }}</span>
+                <span class="inline-block">・{{ paymentMethod === 'card' ? '刷卡' : '現金' }}</span>
+                <span
+                  v-if="feeLabel" class="inline-block"
+                  :class="markupInvalid ? 'font-semibold text-debit' : 'text-muted-foreground'"
+                >・{{ feeLabel }}</span>
+              </span>
+            </template>
+            <template #meta>
+              <span class="text-sm font-semibold text-primary">改日期或付款方式</span>
+            </template>
+            <ReuseWhenPay />
+          </UiDisclosure>
+        </div>
+      </UiPanel>
+
+      <!-- 單欄的摘要緊跟著付款人 / 分攤 / 日期,改了馬上看得到結果 -->
+      <EntrySummary v-if="!wide && summaryLines.length" compact :lines="summaryLines" :problems="[]" />
+    </div>
+
+    <!-- ── 右欄:日期付款方式、摘要與送出。只有兩欄時(lg)橫跨底下、兩張並排 ── -->
+    <div v-if="wide" class="col-span-2 grid min-w-0 grid-cols-2 gap-5 xl:col-span-1 xl:flex xl:flex-col">
+      <UiPanel title="日期與付款方式">
+        <ReuseWhenPay />
+        <div v-if="isForeign" class="border-t pt-1">
+          <ReuseFx />
+        </div>
+      </UiPanel>
+      <UiPanel title="這筆會這樣記" tone="primary-soft" grow>
+        <EntrySummary :lines="summaryLines" :problems="problems" />
+        <!-- 緊接在摘要後面:推到欄底的話,常常掉出第一屏 -->
+        <div class="pt-2">
+          <ReuseSubmit />
+        </div>
+      </UiPanel>
+    </div>
+
+    <template v-else>
+      <UiPanel>
+        <ReuseText />
+      </UiPanel>
+      <UiPanel v-if="isForeign" class="py-1.5! md:py-1.5!">
+        <ReuseFx />
+      </UiPanel>
+
+      <!-- 差額要在送出前就講明白,不要讓 server 的 400 來打臉 -->
+      <EntrySummary v-if="problems.length" compact :lines="[]" :problems="problems" />
+
+      <!--
+        黏在底部,拇指可及。手機的頁面上要停在分頁列之上;
+        在 UiAppSheet(編輯支出)裡沒有分頁列,但要蓋住面板自己的底部留白,底色也是卡片色。
+      -->
+      <div
+        class="sticky bottom-[calc(var(--tab-bar-h)+var(--safe-b))] z-20 bg-linear-to-t from-background from-70% to-transparent pt-3 pb-2 md:bottom-0
+               [[data-sheet-panel]_&]:-bottom-[calc(var(--safe-b)+1rem)] [[data-sheet-panel]_&]:from-card [[data-sheet-panel]_&]:pb-[calc(var(--safe-b)+0.75rem)]"
+      >
+        <ReuseSubmit />
+      </div>
+    </template>
   </form>
 </template>
 

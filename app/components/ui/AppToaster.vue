@@ -53,7 +53,7 @@ const MOBILE_OFFSET = { bottom: 'var(--toast-bottom-mobile)' };
     :mobile-offset="MOBILE_OFFSET"
     :toast-options="TOAST_OPTIONS"
     :class="tabBar
-      ? '[--toast-bottom:calc(var(--tab-bar-h)+var(--safe-b)+var(--toast-clear,0.75rem))] [--toast-bottom-mobile:calc(var(--tab-bar-h)+var(--toast-clear,0.75rem))] md:[--toast-bottom:1.5rem]'
+      ? '[--toast-bottom:calc(var(--tab-bar-h)+var(--safe-b)+var(--toast-clear,0.75rem))] [--toast-bottom-mobile:calc(var(--tab-bar-h)+var(--toast-clear,0.75rem))] md:[--toast-bottom:max(1.5rem,var(--toast-clear,0rem))] lg:[--toast-bottom:1.5rem]'
       : '[--toast-bottom:1.5rem] [--toast-bottom-mobile:1rem]'"
   />
 </template>

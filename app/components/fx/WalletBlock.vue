@@ -2,11 +2,11 @@
 /**
  * 一塊錢包(一個人、一個幣別)。自動註冊名稱是 <FxWalletBlock>。
  *
- * 預設只露出「還剩」和「盤點」:旅途中打開來就是為了看這個數字,
- * 明細是對不上的時候才需要,收起來才不會把它擠掉。
+ * 大字是「還剩」:旅途中打開來就是為了看這個數字。
+ * 底下一行算式交代它怎麼來的,對不上的時候不必再點開。
  */
 import type { WalletCurrency } from '~~/shared/types';
-import { CURRENCY_LABEL, exchangeRate, formatMoney, formatRate } from '~~/shared/money';
+import { CURRENCY_LABEL, exchangeRate, formatMinor, formatMoney, formatRate } from '~~/shared/money';
 
 const props = defineProps<{
   row: WalletCurrency;
@@ -70,31 +70,28 @@ const lines = computed(() => {
   }
   return out;
 });
+/** 「換到 50,000 − 自己花 12,600 − 投入公費 20,000」。幣別上面已經講了,這裡只放數字 */
+const formula = computed(() => [
+  `換到 ${formatMinor(props.row.exchangedInMinor, props.row.currency)}`,
+  ...lines.value.map(l => `${l.sign === '-' ? '−' : '+'} ${l.label} ${formatMinor(l.minor, props.row.currency)}`),
+]);
 </script>
 
 <template>
-  <div class="min-w-0 rounded-xl bg-muted p-3">
-    <!-- 允許換行:窄螢幕上金額很長時,讓按鈕掉到下一行而不是把數字擠出去 -->
-    <div class="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-      <div class="min-w-0">
-        <p class="text-xs font-semibold">
-          還剩{{ currencyName }}
-        </p>
-        <UiMoney
-          :minor="row.remainingMinor"
-          :currency="row.currency"
-          size="lg"
-          :class="row.remainingMinor < 0 ? 'text-debit' : 'text-credit'"
-        />
-      </div>
-      <UiAppButton
-        variant="outline" size="sm" icon="lucide:calculator" class="ml-auto"
-        :aria-label="`盤點 ${name} 的${currencyName}`"
-        @click="emit('reconcile')"
-      >
-        盤點
-      </UiAppButton>
-    </div>
+  <div class="min-w-0">
+    <p class="text-xs text-muted-foreground">還剩{{ currencyName }}</p>
+    <p
+      class="tnum text-[1.75rem] leading-tight font-bold break-words"
+      :class="row.remainingMinor < 0 ? 'text-debit' : 'text-foreground'"
+    >{{ row.remainingMinor < 0 ? '-' : '' }}{{ formatMoney(Math.abs(row.remainingMinor), row.currency) }}</p>
+
+    <!-- 每一項整組換行,「− 自己花」不會和它的數字分家 -->
+    <p class="tnum mt-1 flex flex-wrap gap-x-1 text-xs leading-relaxed text-muted-foreground">
+      <span v-for="part in formula" :key="part">{{ part }}</span>
+    </p>
+    <p v-if="costText" class="tnum text-xs leading-relaxed break-words text-muted-foreground">
+      付了 {{ costText }}
+    </p>
 
     <!--
       負數只警告不阻擋:最常見的原因是在當地 ATM 提過款還沒記,
@@ -105,31 +102,18 @@ const lines = computed(() => {
       補記一筆換匯就會歸位。
     </UiNotice>
 
-    <UiDisclosure class="mt-2 border-t pt-1" trigger-class="min-h-11">
-      <template #trigger>
-        <span class="text-sm font-medium"><span class="sr-only">{{ name }} 的{{ currencyName }}</span>明細</span>
-      </template>
-      <!-- 換到多少(以及它實際花了多少台幣、平均匯率多少) -->
-      <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span class="text-xs font-semibold">
-          換到的{{ currencyName }}
-        </span>
-        <UiMoney :minor="row.exchangedInMinor" :currency="row.currency" />
-      </div>
-      <p v-if="costText" class="tnum mt-0.5 text-xs break-words text-muted-foreground">
-        {{ costText }}
-      </p>
-
-      <dl class="mt-2 space-y-1">
-        <div v-for="line in lines" :key="line.key" class="flex items-baseline justify-between gap-3">
-          <dt class="min-w-0 truncate text-xs text-muted-foreground">
-            {{ line.label }}
-          </dt>
-          <dd class="tnum shrink-0 text-xs">
-            {{ line.sign }}{{ formatMoney(line.minor, row.currency) }}
-          </dd>
-        </div>
-      </dl>
-    </UiDisclosure>
+    <div class="flex flex-wrap items-center gap-x-4">
+      <span class="flex flex-wrap items-center gap-x-1.5">
+        <span class="text-xs text-muted-foreground">和實際數的不一樣?</span>
+        <UiAppButton
+          variant="link" size="sm" class="px-0"
+          :aria-label="`盤點 ${name} 的${currencyName}`"
+          @click="emit('reconcile')"
+        >
+          盤點
+        </UiAppButton>
+      </span>
+      <slot name="actions" />
+    </div>
   </div>
 </template>

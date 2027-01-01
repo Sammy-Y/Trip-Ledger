@@ -51,6 +51,8 @@ const props = defineProps<{
   diffMinor: number;
   /** 最近用過的分攤子集(成員 id),新的在前。可能含已不存在的成員,這裡自己濾掉 */
   recentGroups?: string[][];
+  /** 單欄排版時上面那一列已經是標題 */
+  hideTitle?: boolean;
 }>();
 
 const model = defineModel<SplitDraft>({ required: true });
@@ -265,10 +267,10 @@ const seen = ref(new Set(props.members.map(m => m.id)));
 </script>
 
 <template>
-  <ScCard as="section" class="p-4">
+  <div class="min-w-0">
     <UiSectionHeader
+      v-if="!hideTitle"
       class="mb-3"
-      size="sm"
       title="誰要分攤"
       description="實際受益的人。和上面「誰付的錢」可以完全不同。"
     />
@@ -286,17 +288,23 @@ const seen = ref(new Set(props.members.map(m => m.id)));
 
     <!-- ── 均分 ── -->
     <div v-if="model.mode === 'equal'" class="mt-3">
-      <!-- 快選自己佔滿一行:和按鈕擠同一行時,窄螢幕上的組合名稱會被截到分不出誰是誰 -->
-      <UiSegmented
-        v-model="quickPick"
-        variant="chips"
-        :options="quickOptions"
-        aria-label="快選分攤的人"
-      />
-      <div class="mt-1 flex justify-end">
-        <UiAppButton variant="plain" size="sm" class="-mr-2" @click="selectNone">
-          全不選
-        </UiAppButton>
+      <!--
+        有組合可選時快選自己佔滿一行:和按鈕擠同一行,窄螢幕上的組合名稱會被截到分不出誰是誰。
+        只有「全員」一顆時併成一行,省下的高度讓寬螢幕的送出鈕留在畫面內。
+      -->
+      <div :class="quickOptions.length === 1 && 'flex items-center justify-between gap-2'">
+        <UiSegmented
+          v-model="quickPick"
+          variant="chips"
+          :class="quickOptions.length === 1 && 'w-auto'"
+          :options="quickOptions"
+          aria-label="快選分攤的人"
+        />
+        <div class="flex justify-end" :class="quickOptions.length > 1 && 'mt-1'">
+          <UiAppButton variant="plain" size="sm" class="-mr-2" @click="selectNone">
+            全不選
+          </UiAppButton>
+        </div>
       </div>
       <div class="mt-1 divide-y">
         <UiToggleRow
@@ -397,5 +405,5 @@ const seen = ref(new Set(props.members.map(m => m.id)));
         </UiNotice>
       </template>
     </div>
-  </ScCard>
+  </div>
 </template>

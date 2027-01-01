@@ -42,7 +42,7 @@ const TONE_CLASS = {
   default: 'bg-card',
   primary: 'border-primary bg-primary text-primary-foreground',
   credit: 'bg-card',
-  warn: 'border-warn/30 bg-[color-mix(in_srgb,var(--warn)_8%,var(--card))] text-warn',
+  warn: 'border-warn-line bg-warn-surface text-warn',
 } as const;
 const MUTED_CLASS = {
   default: 'text-muted-foreground',
@@ -95,7 +95,7 @@ onMounted(() => document.fonts?.ready.then(fit));
     <span
       ref="box"
       class="tnum block min-w-0 overflow-hidden leading-tight font-bold break-keep"
-      :class="[compact ? 'text-lg' : 'text-2xl md:text-[1.75rem]', tone === 'credit' && 'text-credit']"
+      :class="[compact ? 'text-base' : 'text-2xl md:text-[1.75rem]', tone === 'credit' && 'text-credit']"
     >
       <slot>
         <template v-for="(part, i) in parts" :key="i">

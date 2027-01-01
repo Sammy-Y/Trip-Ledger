@@ -19,6 +19,7 @@ const { trip } = useTrip(() => props.tripId);
 const { me, meId, choose } = useMe(() => trip.value?.id, () => props.people);
 
 const open = ref(false);
+defineExpose({ show: () => { open.value = true; } });
 const options = computed(() => props.people.map(m => ({ value: m.id, label: m.name })));
 
 function pick(id: string) {

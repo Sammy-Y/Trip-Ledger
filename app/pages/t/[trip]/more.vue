@@ -30,7 +30,7 @@ const rows = computed<Row[]>(() => {
       label: '換匯紀錄',
       sub: '誰換了多少外幣、盤點',
       icon: 'lucide:arrow-left-right',
-      to: `${base}/overview?tab=wallet#wallet`,
+      to: `${base}/overview?tab=wallet&list=exchanges`,
     },
     // 沒有 to = 分享。拿不到分享金鑰的人看不到這一列
     ...(shareHref.value ? [{ label: '分享連結', sub: '有連結就能一起記帳,旅伴不必註冊', icon: 'lucide:link' }] : []),

@@ -21,7 +21,7 @@ const options = computed(() => props.people.map((m) => ({ value: m.id, label: m.
 </script>
 
 <template>
-  <ScCard as="section" class="p-4">
+  <ScCard as="section" class="p-4 md:px-5.5 md:py-5">
     <UiSectionHeader title="你是哪一位?" description="這台手機記住你是誰,才能直接告訴你手上還剩多少。之後可以在「成員」頁改。" />
     <UiQuickChips class="mt-3" aria-label="選擇你是哪一位" :options="options" selected="" @pick="(id) => emit('choose', id)" />
     <div class="mt-1 -mb-2 flex justify-end">

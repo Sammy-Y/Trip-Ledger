@@ -30,7 +30,7 @@ withDefaults(defineProps<{
 const TONE_CLASS = {
   default: 'bg-card',
   'primary-soft': 'border-primary/20 bg-primary-soft',
-  warn: 'border-warn/30 bg-[color-mix(in_srgb,var(--warn)_8%,var(--card))]',
+  warn: 'border-warn-line bg-warn-surface',
 } as const;
 </script>
 
