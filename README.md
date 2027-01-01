@@ -902,7 +902,7 @@ node scripts/import-excel.mjs http://localhost:3000
   ✔ settle
   ✔ money
   ...
-全部 16 個測試檔通過。
+全部 20 個測試檔通過。
 ```
 
 </details>
@@ -924,14 +924,14 @@ node scripts/import-excel.mjs http://localhost:3000
 全部**零依賴** —— 用 `node --experimental-strip-types` 直接跑,不需要 vitest 或任何 test runner。
 
 ```bash
-pnpm test           # 16 個單元測試檔（不需要 dev server）       473 項 + fuzz
+pnpm test           # 20 個單元測試檔（不需要 dev server）       702 項 + fuzz
 pnpm test:api       # API 整合測試（需要 dev server）
 pnpm test:features  # 只跑公費 / 成員 / 手續費 / 訂位那一支         143 項
 pnpm test:rounds    # 只跑結算回合那一支（需要 dev server）        406 項
 pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        263 項
 ```
 
-`pnpm test:api` 的 8 個測試檔合計 **1436 項**,
+`pnpm test:api` 的 10 個測試檔合計 **1533 項**,
 全部打真實 HTTP + 真實 D1(dev 用 miniflare 的本機庫,和 wrangler 共用)。
 
 > [!TIP]
@@ -962,8 +962,11 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | `sql-safety.test.ts` | 2 | **掃描原始碼**,把 SQL 插值 / 串接 / 動態子句本身當失敗 |
 | `schema-types.test.ts` | 26 | `schema.sql` ↔ `shared/types.ts` 欄位一致 |
 | `cron-config.test.ts` | 8 | `nuxt.config.ts` ↔ `wrangler.jsonc` 的 cron 同步 |
-| `vue-compile.test.mjs` | 118 | 所有 SFC 實際編譯 |
+| `vue-compile.test.mjs` | 123 | 所有 SFC 實際編譯 |
 | `app-lib.test.ts` | 47 | `app/lib` 的純函式:裝置時區的日期、佔位說明、剩下的平分、結算確認框的快照比對 |
+| `me.test.ts` | 37 | 「我是誰」:localStorage 讀回來的壞資料、成員離開後重新詢問、公費不是人、只有一個人就不問 |
+| `reconcile.test.ts` | 40 | 盤點:少了 / 多了 / 一樣的方向、日幣不收小數、補記那筆的 payload |
+| `cash-left.test.ts` | 12 | 記完現金支出那句「還剩多少」:刷卡與多人合付不講、負數的說法 |
 | `settle.fuzz.ts` | 20000 | 隨機案例:全部歸零、不漏帳、轉帳 ≤ n−1 筆 |
 | `api.test.ts` | 83 | 真實 HTTP + 真實 D1:驗證、結算、還款、刪除 |
 | `api.settlements.test.ts` | — | **取消已還款**:取消後欠款回得來、回合寫的轉帳與公費金流碰不到、別趟旅程與沒有權限的人一律 404 |
@@ -974,6 +977,7 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | `api.pot.test.ts` | 249 | **公費金流逐筆改 / 刪的 10 組情境**:剩餘不可為負、被擋下來時資料庫一個字都沒動、**擋人的是 SQL 前提不是 JS 那個 if**(併發才驗得出來)、超支之後修正帳的編輯不可以被鎖死、退還走 `/settlements` 也要有資料庫層上限 |
 | `api.edit.test.ts` | 263 | **編輯支出的 12 組情境**:改文字不動到第二個欄位、`created_at` 不變、改金額三邊(payers / shares / balance)一起對、換幣別與換日期都重新 snapshot 匯率、換分攤模式沒有殘留列、**驗證失敗時整筆快照一格都沒動**、別趟的 id → 404、蓋章 → 409 撤銷後 → 200、`fx_rate_override` 沒送就是清掉 |
 | `api.fx.test.ts` | 150 | 換匯紀錄與每人錢包 |
+| `api.reconcile.test.ts` | 46 | **盤點**:記完之後剩餘 = 輸入的實際金額,而且淨額、轉帳、公費、結算預覽一字不變 |
 
 `ledger.test.ts` 是純函式測試(不需要 dev server),`api.rounds.test.ts` 打真實 HTTP。
 兩層是刻意的:數學性質在單元層用隨機案例壓,而「錢真的有沒有寫進資料庫」
@@ -1412,8 +1416,8 @@ CRUD 與 2–10 人結算是微秒級,沒問題。**不要在 Worker 裡跑 OCR*
 - 原始 Excel 40 筆支出 + 5 筆預訂全數匯入(`40 成功 / 0 失敗`、`預訂 5/5`),
   四個合計欄與 Excel 摘要區完全吻合
   (共同 台幣 45,902 / 日幣 148,863;個人 台幣 −2,062 / 日幣 99,952)
-- **473 項單元測試 + 1436 項 API 整合測試 + 20,000 筆 fuzz** 全綠
-  (`pnpm test` 的 16 個測試檔全部執行完才回報,見 Bugs Fixed)
+- **702 項單元測試 + 1533 項 API 整合測試 + 20,000 筆 fuzz** 全綠
+  (`pnpm test` 的 20 個測試檔全部執行完才回報,見 Bugs Fixed)
 - 公費的不變量(剩餘 = −淨額)由兩條獨立計算路徑交叉驗證
 - **結算回合的兩個範圍**(算術 = 整趟 / 明細 = 未標記)由 `test/ledger.test.ts` 與
   `test/api.rounds.test.ts` 兩層守住,含「公費墊款後不會重複要錢」與

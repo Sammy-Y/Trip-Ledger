@@ -5,8 +5,9 @@
  * 由上而下就是「我最想知道什麼」的順序:
  *  0. 首屏那張「目前」—— 每個幣別花了多少、公費還剩多少
  *  1. 公費的細節:誰出了多少、逐筆金流、投入 / 退還（沒設公費就不顯示這塊）
- *  2. 這趟總共花了多少（逐幣別 + 換算本位幣的估算）
- *  3. 每人合計與淨額（誰墊得多、誰還要付）
+ *  2. 錢包:每人手上的現金還剩多少(首頁的「我的現金還剩」會用 #wallet 連到這裡)
+ *  3. 這趟總共花了多少（逐幣別 + 換算本位幣的估算）
+ *  4. 每人合計與淨額（誰墊得多、誰還要付）
  *
  * 第 0 塊是刻意的重複。這兩個數字原本一個在公費卡的最上面、一個在
  * 「這趟總花費」裡 —— 而公費卡把投入 / 已支出 / 已退還、誰投入的、
@@ -78,6 +79,37 @@ async function refreshAll() {
     personalTrack.refresh({ dedupe: 'cancel' }),
   ]);
 }
+
+// ── 從首頁跳到錢包(#wallet)──────────────────────────────────
+/**
+ * 錢包區在資料回來之後才存在,路由器內建的 hash 捲動那時多半已經找不到目標。
+ * 所以自己補捲一次。三個請求都要等:上面的卡片晚一步長出來會把錢包往下推。
+ * 資料已有快取時路由器也會捲,兩邊目標相同,不會打架。
+ */
+const route = useRoute();
+const walletAnchor = ref<HTMLElement | null>(null);
+/** 捲過了、使用者自己動了、或離開頁面了 —— 任何一種之後都不再捲 */
+const anchorDone = new AbortController();
+onBeforeUnmount(() => anchorDone.abort());
+
+onMounted(() => {
+  // history.state.forward 有值 = 按上一頁回來的,那時要還原原本的捲動位置
+  if (route.hash !== '#wallet' || window.history.state?.forward) return;
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    window.addEventListener(type, () => anchorDone.abort(), { passive: true, signal: anchorDone.signal });
+  }
+  const settled = computed(() => !!trip.value && [balanceState, sharedTrack, personalTrack]
+    .every(s => s.status.value === 'success' || s.status.value === 'error'));
+  watch([walletAnchor, settled], ([el, ready]) => {
+    if (!el || !ready) return;
+    requestAnimationFrame(() => {
+      if (anchorDone.signal.aborted) return;
+      anchorDone.abort();
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    });
+  }, { immediate: true, flush: 'post' });
+});
 
 // ── 這趟總花費（逐幣別）────────────────────────────────────────
 interface CurrencyTotal { currency: string; sharedMinor: number; personalMinor: number; count: number }
@@ -902,14 +934,17 @@ async function confirmDeleteMove() {
         而總花費與每人合計是**回家之後**才看的。整區包成一個元件的
         理由見 FxWalletSection 自己的說明。
       -->
-      <FxWalletSection
-        :trip-id="tripId"
-        :wallets="wallets"
-        :people="people"
-        :base-currency="baseCurrency"
-        :pot-name="pot?.name ?? null"
-        @changed="refreshAll"
-      />
+      <!-- scroll-margin 讓錨點停在手機 sticky 標頭下面 -->
+      <div id="wallet" ref="walletAnchor" class="scroll-mt-16 md:scroll-mt-4">
+        <FxWalletSection
+          :trip-id="tripId"
+          :wallets="wallets"
+          :people="people"
+          :base-currency="baseCurrency"
+          :pot-name="pot?.name ?? null"
+          @changed="refreshAll"
+        />
+      </div>
 
       <!-- ── 這趟總花費 ── -->
       <ScCard as="section" class="p-4">

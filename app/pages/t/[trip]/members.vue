@@ -210,6 +210,8 @@ async function copyLink() {
           還沒有成員,先加一個吧。
         </p>
 
+        <FxWhoAmISwitch class="mt-1" :trip-id="tripId" :people="people" />
+
         <form class="mt-3 flex gap-2" @submit.prevent="addMember">
           <ScInput v-model="newName" class="flex-1" placeholder="成員名字" aria-label="成員名字" />
           <UiAppButton type="submit" icon="lucide:plus" class="shrink-0" :loading="adding" :disabled="!newName.trim()">
