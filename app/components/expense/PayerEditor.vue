@@ -34,7 +34,7 @@ const props = withDefaults(defineProps<{
   /** 支出總額(最小單位)。0 = 還沒填金額 */
   amountMinor: number;
   /** 由 ExpenseForm 計算的合計 / 差額 */
-  summary: { filledMinor: number; diffMinor: number; treatedAsFull: boolean };
+  summary: { filledMinor: number; diffMinor: number; treatedAsFull: boolean; unfilled?: boolean };
   /** 個人花費:只會有一位「花錢的人」,不提供多人墊款 */
   singleOnly?: boolean;
   /** 區塊標題(個人花費時改成「這筆是誰花的」) */
@@ -72,10 +72,12 @@ function amountOf(id: string): number | null {
   return model.value.find(p => p.member_id === id)?.amount ?? null;
 }
 
-/** 單一模式:點一下就換人(不是勾選,是取代) */
-function pickSingle(id: string): void {
-  model.value = [{ member_id: id, amount: null }];
-}
+/** 單一模式:點一下就換人(不是勾選,是取代)。'' = 還沒選 */
+const singlePayer = computed<string>({
+  get: () => model.value[0]?.member_id ?? '',
+  set: (id) => { model.value = [{ member_id: id, amount: null }]; },
+});
+const payerOptions = computed(() => props.members.map(m => ({ value: m.id, label: m.name })));
 
 function toggle(id: string): void {
   if (isSelected(id)) {
@@ -89,33 +91,28 @@ function setAmount(id: string, value: number | null): void {
   model.value = model.value.map(p => (p.member_id === id ? { ...p, amount: value } : p));
 }
 
-/** 空字串要變成 null(而不是 0),表單才分得出「還沒填」和「填了 0」 */
-function onAmountInput(id: string, event: Event): void {
-  const raw = (event.target as HTMLInputElement).value;
-  if (raw === '') {
-    setAmount(id, null);
-    return;
-  }
-  const n = Number(raw);
-  setAmount(id, Number.isFinite(n) ? n : null);
-}
-
 // ── 模式切換 ────────────────────────────────────────────────
 function enableMulti(): void {
   multi.value = true;
 }
 
-/** 收回單一模式:留下第一位,並把金額清成 null(= 視為全額) */
+/** 收回單一模式:留下第一位真人(公費不留),並把金額清成 null(= 視為全額) */
 function disableMulti(): void {
   multi.value = false;
-  const first = model.value[0];
-  model.value = first ? [{ member_id: first.member_id, amount: null }] : [];
+  if (!model.value.length) return;
+  const pots = new Set(props.members.filter(m => m.is_pot).map(m => m.id));
+  const keep = model.value.find(p => !pots.has(p.member_id))?.member_id
+    ?? props.members.find(m => !m.is_pot)?.id;
+  model.value = keep ? [{ member_id: keep, amount: null }] : [];
 }
 
-// 切成個人花費時強制收回單一模式,不然會留下一堆填了金額的列
-watch(() => props.singleOnly, (only) => {
-  if (only && model.value.length > 1) disableMulti();
-});
+// 個人花費只能有一位付全額的人。immediate:編輯舊資料時一掛載就可能是多位。
+// 只剩一列但帶著金額也要收 —— 單一模式沒有金額欄,使用者改不掉。
+watch(
+  () => props.singleOnly && (model.value.length > 1 || model.value[0]?.amount != null),
+  (needsCollapse) => { if (needsCollapse) disableMulti(); },
+  { immediate: true },
+);
 
 // 成員被刪掉 / 名單更新時,把不存在的人從選取中移除
 watch(() => props.members, (list) => {
@@ -153,20 +150,24 @@ function fillRemainder(id: string): void {
 const hasAmount = computed(() => props.amountMinor > 0);
 
 /** 差額狀態:對上 / 還差 / 超出。文字要講清楚差多少,不能只說「不符」 */
-const diffState = computed<{ tone: string; icon: string; text: string }>(() => {
-  const { diffMinor } = props.summary;
+const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; text: string }>(() => {
+  const { diffMinor, unfilled } = props.summary;
+  // 合計剛好但還有人空著時送不出去,不能顯示打勾
+  if (diffMinor === 0 && unfilled) {
+    return { tone: 'warn', icon: 'lucide:circle-alert', text: '還有人沒填金額,沒出錢的人請取消勾選' };
+  }
   if (diffMinor === 0) {
-    return { tone: 'var(--credit)', icon: 'lucide:check', text: '剛好對上支出金額' };
+    return { tone: 'credit', icon: 'lucide:check', text: '剛好對上支出金額' };
   }
   if (diffMinor > 0) {
     return {
-      tone: 'var(--warn)',
+      tone: 'warn',
       icon: 'lucide:circle-alert',
       text: `還差 ${formatMoney(diffMinor, props.currency)} 沒有人認`,
     };
   }
   return {
-    tone: 'var(--debit)',
+    tone: 'debit',
     icon: 'lucide:circle-alert',
     text: `超出 ${formatMoney(-diffMinor, props.currency)}`,
   };
@@ -174,312 +175,114 @@ const diffState = computed<{ tone: string; icon: string; text: string }>(() => {
 </script>
 
 <template>
-  <section class="card p-3 md:p-4">
-    <div class="mb-3 flex items-start gap-3">
-      <div class="min-w-0 flex-1">
-        <h2 class="text-sm font-semibold">
-          {{ title }}
-        </h2>
-        <p class="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">
-          <template v-if="singleOnly">
-            個人花費就記在這個人名下。
-          </template>
-          <template v-else-if="isMulti">
-            每人填自己實際付出去的金額。
-          </template>
-          <template v-else>
-            先墊錢的人。和「誰要分攤」是兩件事。
-          </template>
-        </p>
-      </div>
-
-      <button
-        v-if="!singleOnly"
-        type="button"
-        class="link-btn shrink-0"
-        @click="isMulti ? disableMulti() : enableMulti()"
-      >
-        <Icon :name="isMulti ? 'lucide:user' : 'lucide:users'" size="14" />
-        {{ isMulti ? '單一付款人' : '多人墊款' }}
-      </button>
-    </div>
+  <ScCard as="section" class="p-4">
+    <UiSectionHeader
+      class="mb-3"
+      size="sm"
+      :title="title"
+      :description="singleOnly
+        ? '個人花費就記在這個人名下。'
+        : isMulti ? '每人填自己實際付出去的金額。' : '先墊錢的人。和「誰要分攤」是兩件事。'"
+    >
+      <template v-if="!singleOnly" #action>
+        <UiAppButton
+          variant="plain"
+          size="sm"
+          class="-mr-2"
+          :icon="isMulti ? 'lucide:user' : 'lucide:users'"
+          @click="isMulti ? disableMulti() : enableMulti()"
+        >
+          {{ isMulti ? '單一付款人' : '多人墊款' }}
+        </UiAppButton>
+      </template>
+    </UiSectionHeader>
 
     <!-- ── 單一付款人:一排人名,點一下就選好 ── -->
-    <div v-if="!isMulti" class="flex flex-wrap gap-2">
-      <button
-        v-for="m in members"
-        :key="m.id"
-        type="button"
-        class="chip"
-        :class="{ 'is-on': isSelected(m.id) }"
-        :aria-pressed="isSelected(m.id)"
-        @click="pickSingle(m.id)"
-      >
-        <Icon v-if="isSelected(m.id)" name="lucide:check" size="15" class="shrink-0" />
-        <span class="truncate">{{ m.name }}</span>
-      </button>
-    </div>
+    <UiSegmented
+      v-if="!isMulti"
+      v-model="singlePayer"
+      variant="chips"
+      :options="payerOptions"
+      :aria-label="title"
+    />
 
     <!-- ── 多人共同墊款:勾選 + 各自金額 ── -->
-    <div v-else class="space-y-1.5">
-      <div
+    <div v-else class="divide-y">
+      <UiToggleRow
         v-for="m in members"
         :key="m.id"
-        class="row"
-        :class="{ 'is-on': isSelected(m.id) }"
+        class="min-h-14"
+        :model-value="isSelected(m.id)"
+        :label="m.name"
+        @update:model-value="toggle(m.id)"
       >
-        <button
-          type="button"
-          class="row-toggle"
-          :aria-pressed="isSelected(m.id)"
-          @click="toggle(m.id)"
-        >
-          <span class="box" :class="{ 'is-on': isSelected(m.id) }">
-            <Icon v-if="isSelected(m.id)" name="lucide:check" size="14" />
-          </span>
-          <span class="truncate">{{ m.name }}</span>
-        </button>
-
-        <div v-if="isSelected(m.id)" class="flex shrink-0 items-center gap-1.5">
-          <!--
-            這裡刻意用原生 input 而不是 <UiAppField>:每一列沒有可見的 label,
-            要靠 aria-label 命名,而 UiAppField 沒有 ariaLabel prop
-            (傳進去只會落在外層 div,輸入框本身會沒有無障礙名稱)。
-          -->
-          <div class="amount-cell">
-            <span class="cur">{{ symbol }}</span>
-            <input
-              class="cell-input tnum"
-              type="number"
-              inputmode="decimal"
-              :step="step"
-              min="0"
-              placeholder="0"
-              :value="amountOf(m.id) ?? ''"
-              :aria-label="`${m.name} 付了多少`"
-              @input="onAmountInput(m.id, $event)"
-            >
-          </div>
-          <button
+        <span class="line-clamp-2 break-words whitespace-normal">{{ m.name }}</span>
+        <template v-if="isSelected(m.id)" #trailing>
+          <UiAmountInput
+            class="max-[359px]:w-24"
+            :model-value="amountOf(m.id)"
+            :prefix="symbol"
+            :step="step"
+            min="0"
+            placeholder="0"
+            :aria-label="`${m.name} 付了多少`"
+            @update:model-value="setAmount(m.id, $event)"
+          />
+          <UiAppButton
             v-if="hasAmount && summary.diffMinor !== 0 && amountOf(m.id) === null"
-            type="button"
-            class="icon-btn"
+            variant="outline"
+            size="sm"
+            icon="lucide:wand-sparkles"
             :aria-label="`把差額填給 ${m.name}`"
             :title="`把差額填給 ${m.name}`"
             @click="fillRemainder(m.id)"
-          >
-            <Icon name="lucide:wand-sparkles" size="16" />
-          </button>
-        </div>
-      </div>
+          />
+        </template>
+      </UiToggleRow>
     </div>
 
     <!-- ── 合計 / 差額 ── -->
-    <div class="mt-3 rounded-xl px-3 py-2.5" style="background: var(--bg-sunken)">
-      <template v-if="!model.length">
-        <p class="text-xs text-[var(--text-muted)]">
-          還沒選付款人。沒有付款人就算不出誰欠誰,所以這欄一定要填。
-        </p>
-      </template>
+    <div class="mt-3 rounded-xl bg-muted px-3 py-2.5">
+      <p v-if="!model.length" class="text-xs text-muted-foreground">
+        還沒選付款人。沒有付款人就算不出誰欠誰,所以這欄一定要填。
+      </p>
 
-      <template v-else-if="summary.treatedAsFull">
-        <p class="flex items-start gap-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-          <Icon name="lucide:info" size="14" class="mt-px shrink-0" />
-          <span v-if="hasAmount">
-            {{ members.find(m => m.id === model[0]?.member_id)?.name ?? '這個人' }}
-            付了全額
-            <UiMoney :minor="amountMinor" :currency="currency" size="sm" />
-          </span>
-          <span v-else>先填上面的金額,這裡就會顯示他付了多少。</span>
-        </p>
-      </template>
+      <UiNotice v-else-if="summary.treatedAsFull" variant="inline">
+        <span v-if="hasAmount">
+          {{ members.find(m => m.id === model[0]?.member_id)?.name ?? '這個人' }}
+          付了全額
+          <UiMoney :minor="amountMinor" :currency="currency" size="sm" />
+        </span>
+        <span v-else>先填上面的金額,這裡就會顯示他付了多少。</span>
+      </UiNotice>
 
       <template v-else>
-        <div class="flex items-center justify-between gap-3 text-xs">
-          <span class="text-[var(--text-muted)]">已填 / 應為</span>
-          <span class="tnum">
-            <UiMoney :minor="summary.filledMinor" :currency="currency" size="sm" />
-            <span class="mx-1 text-[var(--text-muted)]">/</span>
-            <UiMoney :minor="amountMinor" :currency="currency" size="sm" />
-          </span>
-        </div>
-        <p
-          class="mt-1.5 flex items-center gap-1.5 text-xs font-medium"
-          :style="{ color: diffState.tone }"
+        <UiStatRow layout="stack" label="已填 / 應為">
+          <UiMoney :minor="summary.filledMinor" :currency="currency" size="sm" />
+          <span class="mx-1 text-muted-foreground">/</span>
+          <UiMoney :minor="amountMinor" :currency="currency" size="sm" />
+        </UiStatRow>
+        <!-- role="none":打字途中一超出就用 alert 打斷讀螢幕的人太吵 -->
+        <UiNotice
+          variant="inline"
+          role="none"
+          class="mt-1.5 font-medium"
+          :tone="diffState.tone"
+          :icon="diffState.icon"
         >
-          <Icon :name="diffState.icon" size="14" class="shrink-0" />
-          <span>{{ diffState.text }}</span>
-        </p>
-        <button
+          {{ diffState.text }}
+        </UiNotice>
+        <UiAppButton
           v-if="hasAmount && model.length > 1"
-          type="button"
-          class="link-btn mt-2"
+          variant="outline"
+          size="sm"
+          icon="lucide:split"
+          class="mt-2"
           @click="fillEvenly"
         >
-          <Icon name="lucide:split" size="14" />
           平均分配墊款
-        </button>
+        </UiAppButton>
       </template>
     </div>
-  </section>
+  </ScCard>
 </template>
-
-<style scoped>
-/* 顏色一律走 main.css 的變數,深色模式自動跟著換。 */
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  min-height: 44px; /* 手機 tap target 下限 */
-  max-width: 100%;
-  padding-inline: 0.875rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg-elevated);
-  color: var(--text-muted);
-  font-size: 0.9375rem;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
-}
-.chip:active {
-  transform: scale(0.97);
-}
-.chip.is-on {
-  border-color: transparent;
-  background: color-mix(in oklab, var(--brand) 14%, transparent);
-  color: var(--brand);
-  font-weight: 600;
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  border-radius: 0.75rem;
-  padding-right: 0.25rem;
-  transition: background-color 0.15s ease;
-}
-.row.is-on {
-  background: var(--bg-sunken);
-}
-.row-toggle {
-  display: flex;
-  flex: 1 1 0;
-  min-width: 0;
-  align-items: center;
-  gap: 0.625rem;
-  min-height: 48px;
-  padding-inline: 0.5rem;
-  border-radius: 0.75rem;
-  font-size: 0.9375rem;
-  color: var(--text);
-  text-align: left;
-}
-.box {
-  display: grid;
-  place-items: center;
-  width: 1.375rem;
-  height: 1.375rem;
-  flex-shrink: 0;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--bg-elevated);
-  color: var(--brand-text);
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-.box.is-on {
-  border-color: transparent;
-  background: var(--brand);
-}
-
-/* 列內金額欄:外觀對齊 main.css 的 .field,但把幣別符號放進框內左側 */
-.amount-cell {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  width: 7rem;
-  min-height: 44px;
-  padding-inline: 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--bg-elevated);
-  transition: border-color 0.15s ease;
-}
-.amount-cell:focus-within {
-  border-color: var(--brand);
-}
-.cur {
-  flex-shrink: 0;
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-.cell-input {
-  flex: 1 1 0;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  outline: none;
-  text-align: right;
-  font-size: 0.9375rem;
-  color: var(--text);
-}
-/* 上下小箭頭在記帳表單裡只會誤觸,而且會擠掉右對齊的金額 */
-.cell-input::-webkit-outer-spin-button,
-.cell-input::-webkit-inner-spin-button {
-  appearance: none;
-  margin: 0;
-}
-.cell-input {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-
-.link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: 32px;
-  padding-inline: 0.5rem;
-  margin-inline: -0.5rem;
-  border-radius: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--brand);
-  transition: background-color 0.15s ease;
-}
-@media (hover: hover) {
-  .link-btn:hover {
-    background: color-mix(in oklab, var(--brand) 10%, transparent);
-  }
-}
-
-.icon-btn {
-  display: grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  flex-shrink: 0;
-  border-radius: 0.625rem;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  color: var(--brand);
-  transition: transform 0.12s ease;
-}
-.icon-btn:active {
-  transform: scale(0.94);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chip,
-  .row,
-  .box,
-  .link-btn,
-  .icon-btn {
-    transition: none;
-  }
-  .chip:active,
-  .icon-btn:active {
-    transform: none;
-  }
-}
-</style>

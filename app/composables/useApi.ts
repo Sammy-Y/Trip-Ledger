@@ -118,6 +118,10 @@ export function apiErrorMessage(e: unknown, fallback = '發生未知的錯誤,�
   if (e == null) return fallback;
   if (typeof e === 'string') return firstUsefulString(e) ?? fallback;
   if (e instanceof ApiError) return e.message;
+  // useAsyncData 會把 ApiError 再包一層 NuxtError,斷網 / 逾時的狀態 0 在那層變成 500。
+  // 原本的那個在 cause,訊息已經是可顯示的。
+  const { cause } = e as { cause?: unknown };
+  if (cause instanceof ApiError) return cause.message;
   if (isTimeoutError(e)) return '連線逾時。網路好像不太穩,請再試一次。';
 
   const anyE = e as Record<string, unknown>;

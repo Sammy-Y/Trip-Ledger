@@ -29,35 +29,30 @@ withDefaults(defineProps<{
 </script>
 
 <template>
-  <div
-    class="flex flex-col items-center justify-center text-center"
-    :class="dense ? 'px-4 py-8' : 'px-6 py-14'"
+  <!-- ScEmpty 預設會撐滿父層、間距很大;這裡收回成「內容多高就多高」 -->
+  <ScEmpty
+    class="flex-none gap-0 text-wrap"
+    :class="dense ? 'px-4 py-8 md:px-4 md:py-8' : 'px-6 py-14 md:px-6 md:py-14'"
   >
-    <div
-      class="mb-4 flex items-center justify-center rounded-2xl"
-      :class="dense ? 'size-11' : 'size-14'"
-      style="background: var(--bg-sunken); border: 1px solid var(--border)"
+    <ScEmptyMedia
+      variant="icon"
+      class="mb-4 border text-muted-foreground"
+      :class="dense ? 'size-11 rounded-xl' : 'size-14 rounded-2xl'"
+      aria-hidden="true"
     >
-      <Icon
-        :name="icon"
-        :size="dense ? '20' : '24'"
-        class="text-[var(--text-muted)]"
-      />
-    </div>
+      <Icon :name="icon" :size="dense ? '20' : '24'" />
+    </ScEmptyMedia>
 
-    <p class="font-semibold" :class="dense ? 'text-sm' : 'text-base'">
+    <ScEmptyTitle class="font-semibold text-balance" :class="dense ? 'text-sm' : 'text-base'">
       {{ title }}
-    </p>
-    <p
-      v-if="description"
-      class="mt-1.5 max-w-[22rem] text-sm leading-relaxed text-[var(--text-muted)]"
-    >
+    </ScEmptyTitle>
+    <ScEmptyDescription v-if="description" class="mt-1.5 max-w-[22rem] text-pretty">
       {{ description }}
-    </p>
+    </ScEmptyDescription>
 
     <!-- 行動按鈕放這裡。多顆會自動並排,手機窄的時候換行 -->
-    <div v-if="$slots.default" class="mt-5 flex flex-wrap items-center justify-center gap-2">
+    <ScEmptyContent v-if="$slots.default" class="mt-5 flex-row flex-wrap justify-center gap-2">
       <slot />
-    </div>
-  </div>
+    </ScEmptyContent>
+  </ScEmpty>
 </template>

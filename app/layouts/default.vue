@@ -72,40 +72,12 @@ let shareTimer: ReturnType<typeof setTimeout> | undefined;
 
 const SHARE_UI: Record<ShareState, { icon: string; label: string; short: string; tone: string }> = {
   idle: { icon: 'lucide:link', label: '分享連結', short: '分享', tone: '' },
-  copied: { icon: 'lucide:check', label: '已複製連結', short: '已複製', tone: 'text-[var(--credit)]' },
-  error: { icon: 'lucide:triangle-alert', label: '複製失敗,請手動複製網址', short: '失敗', tone: 'text-[var(--warn)]' },
+  copied: { icon: 'lucide:check', label: '已複製連結', short: '已複製', tone: 'text-foreground' },
+  error: { icon: 'lucide:triangle-alert', label: '複製失敗,請手動複製網址', short: '失敗', tone: 'text-warn' },
 };
 const shareUi = computed(() => SHARE_UI[shareState.value]);
 
-/** navigator.clipboard 只在 HTTPS / localhost 可用,失敗就走 execCommand 後路 */
-async function writeClipboard(text: string): Promise<boolean> {
-  try {
-    if (!navigator.clipboard?.writeText) return false;
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function legacyCopy(text: string): boolean {
-  try {
-    const el = document.createElement('textarea');
-    el.value = text;
-    el.setAttribute('readonly', '');
-    el.style.position = 'fixed';
-    el.style.top = '0';
-    el.style.opacity = '0';
-    document.body.appendChild(el);
-    el.select();
-    el.setSelectionRange(0, text.length);
-    const ok = document.execCommand('copy');
-    document.body.removeChild(el);
-    return ok;
-  } catch {
-    return false;
-  }
-}
+const { copyText } = useShareText();
 
 /**
  * 分享用的網址。
@@ -124,7 +96,7 @@ const shareHref = computed<string | null>(() => {
 async function copyShareLink(): Promise<void> {
   const url = shareHref.value;
   if (!url) return;
-  const ok = (await writeClipboard(url)) || legacyCopy(url);
+  const ok = await copyText(url);
   shareState.value = ok ? 'copied' : 'error';
   clearTimeout(shareTimer);
   shareTimer = setTimeout(() => {
@@ -136,26 +108,25 @@ onBeforeUnmount(() => clearTimeout(shareTimer));
 </script>
 
 <template>
-  <div class="min-h-[100dvh] bg-[var(--bg)]">
+  <div class="min-h-[100dvh] bg-background">
     <!-- ───────── md 以上:左側直向 rail ───────── -->
     <aside
       v-if="inTrip"
       class="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-60 md:flex-col
-             md:overflow-y-auto md:overscroll-contain
-             md:border-r md:border-[var(--border)] md:bg-[var(--bg-elevated)] md:px-3 md:py-5"
+             md:overflow-y-auto md:overscroll-contain md:border-r md:bg-card md:px-3 md:py-5"
     >
       <NuxtLink
         to="/"
-        class="mb-4 inline-flex w-fit items-center gap-2 rounded-lg px-2 py-1 text-xs
-               text-[var(--text-muted)] transition hover:text-[var(--text)]"
+        class="mb-2 inline-flex min-h-11 w-fit items-center gap-2 rounded-lg px-2 text-xs
+               text-muted-foreground transition-colors hover:text-foreground"
       >
         <Icon name="lucide:plane-takeoff" size="14" />
         <span>旅遊記帳</span>
       </NuxtLink>
 
       <div class="mb-6 px-2">
-        <div v-if="tripLoading" class="h-6 w-36 animate-pulse rounded-md bg-[var(--bg-sunken)]" />
-        <h1 v-else class="text-lg leading-snug font-semibold text-balance text-[var(--text)]">
+        <ScSkeleton v-if="tripLoading" class="h-6 w-36 bg-muted" />
+        <h1 v-else class="text-lg leading-snug font-semibold tracking-tight text-balance text-foreground">
           {{ tripName || tripFallback }}
         </h1>
       </div>
@@ -165,8 +136,11 @@ onBeforeUnmount(() => clearTimeout(shareTimer));
           v-for="item in nav"
           :key="item.to"
           :to="item.to"
-          class="rail-link"
-          :class="{ 'is-active': isActive(item.to) }"
+          class="flex min-h-11 items-center gap-3 rounded-lg px-3 text-[0.9375rem]
+                 transition active:scale-[0.985] motion-reduce:transition-none motion-reduce:active:scale-100"
+          :class="isActive(item.to)
+            ? 'bg-primary font-semibold text-primary-foreground'
+            : 'text-muted-foreground hover:bg-accent hover:text-foreground'"
           :aria-current="isActive(item.to) ? 'page' : undefined"
         >
           <Icon :name="item.icon" size="18" class="shrink-0" />
@@ -185,25 +159,27 @@ onBeforeUnmount(() => clearTimeout(shareTimer));
         >
           {{ shareUi.label }}
         </UiAppButton>
-        <p class="mt-2 px-1 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+        <p class="mt-2 px-1 text-[0.6875rem] leading-relaxed text-muted-foreground">
           有連結就能一起記帳,旅伴不必註冊。
         </p>
       </div>
     </aside>
 
     <!-- ───────── 手機:頂部標頭 ───────── -->
-    <header v-if="inTrip" class="appbar sticky top-0 z-20 md:hidden">
+    <header v-if="inTrip" class="sticky top-0 z-20 border-b bg-background/85 backdrop-blur-md md:hidden">
       <div class="flex min-h-14 items-center gap-3 px-4">
         <div class="min-w-0 flex-1">
+          <!-- 視覺上是一行小字,點擊範圍用 ::after 往上和左右撐。不往下:會蓋到旅程名稱,點名稱就離開旅程了 -->
           <NuxtLink
             to="/"
-            class="inline-flex items-center gap-1 text-[0.625rem] leading-none text-[var(--text-muted)]"
+            class="relative inline-flex items-center gap-1 text-[0.625rem] leading-none text-muted-foreground
+                   after:absolute after:-inset-x-2 after:-top-4 after:-bottom-0.5"
           >
             <Icon name="lucide:plane-takeoff" size="11" />
             <span>旅遊記帳</span>
           </NuxtLink>
-          <div v-if="tripLoading" class="mt-1.5 h-4 w-32 animate-pulse rounded bg-[var(--bg-sunken)]" />
-          <h1 v-else class="mt-0.5 truncate text-[0.9375rem] font-semibold text-[var(--text)]">
+          <ScSkeleton v-if="tripLoading" class="mt-1.5 h-4 w-32 bg-muted" />
+          <h1 v-else class="mt-0.5 truncate text-[0.9375rem] font-semibold tracking-tight text-foreground">
             {{ tripName || tripFallback }}
           </h1>
         </div>
@@ -223,141 +199,51 @@ onBeforeUnmount(() => clearTimeout(shareTimer));
 
     <!-- ───────── 內容區 ───────── -->
     <main :class="inTrip ? 'md:pl-60' : ''">
+      <!--
+        底部留白:有 tab bar 時要多留 tab 高度 + iOS 安全區,內容才不會被遮住。
+        md 以上 tab bar 隱藏,不需要那段留白。
+      -->
       <div
-        class="page-shell mx-auto w-full max-w-2xl px-4 pt-4 md:max-w-4xl md:px-8 md:pt-8"
-        :class="{ 'has-tabbar': inTrip }"
+        class="mx-auto w-full max-w-2xl px-4 pt-4 md:max-w-4xl md:px-8 md:pt-8"
+        :class="inTrip ? 'pb-[calc(56px+var(--safe-b)+1.5rem)] md:pb-12' : 'pb-10'"
       >
         <slot />
       </div>
     </main>
 
-    <!-- ───────── 手機:底部 tab bar ───────── -->
-    <nav v-if="inTrip" aria-label="旅程導覽" class="tabbar fixed inset-x-0 bottom-0 z-30 md:hidden">
+    <!--
+      ───────── 手機:底部 tab bar ─────────
+      pb 是 iOS 底部安全區:home indicator 不要蓋住 tab。
+      六個 tab 要能塞進 320px 寬的機身,所以字級與內距都壓到下限,
+      而且 min-w-0 讓 flex 項目真的可以被壓縮(預設 auto 會撐開)。
+    -->
+    <nav
+      v-if="inTrip"
+      aria-label="旅程導覽"
+      class="fixed inset-x-0 bottom-0 z-30 border-t bg-card/90 pb-[var(--safe-b)] backdrop-blur-md md:hidden"
+    >
       <div class="flex items-stretch">
         <NuxtLink
           v-for="item in nav"
           :key="item.to"
           :to="item.to"
-          class="tab-link"
-          :class="{ 'is-active': isActive(item.to) }"
+          class="flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-px py-1.5
+                 text-[0.6875rem] leading-none whitespace-nowrap transition
+                 active:scale-[0.93] motion-reduce:transition-none motion-reduce:active:scale-100"
+          :class="isActive(item.to) ? 'font-semibold text-foreground' : 'text-muted-foreground'"
           :aria-current="isActive(item.to) ? 'page' : undefined"
         >
-          <span class="tab-icon"><Icon :name="item.icon" size="20" /></span>
+          <span
+            class="grid h-7 w-11 place-items-center rounded-full transition-colors motion-reduce:transition-none"
+            :class="isActive(item.to) ? 'bg-primary text-primary-foreground' : ''"
+          >
+            <Icon :name="item.icon" size="20" />
+          </span>
           <span>{{ item.label }}</span>
         </NuxtLink>
       </div>
     </nav>
+
+    <UiAppToaster :tab-bar="inTrip" />
   </div>
 </template>
-
-<style scoped>
-/* 顏色全部走 main.css 的 CSS 變數,深色模式自動跟著換,不寫死任何 hex。 */
-
-/* ── 手機頂部標頭 ── */
-.appbar {
-  background: color-mix(in oklab, var(--bg-elevated) 82%, transparent);
-  border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(14px) saturate(1.6);
-  -webkit-backdrop-filter: blur(14px) saturate(1.6);
-}
-
-/* ── md 以上的左側 rail 項目 ── */
-.rail-link {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  min-height: 44px; /* tap target 下限 */
-  padding-inline: 0.75rem;
-  border-radius: 0.75rem;
-  font-size: 0.9375rem;
-  color: var(--text-muted);
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
-}
-@media (hover: hover) {
-  .rail-link:hover {
-    background: var(--bg-sunken);
-    color: var(--text);
-  }
-}
-.rail-link:active {
-  transform: scale(0.985);
-}
-.rail-link.is-active {
-  background: color-mix(in oklab, var(--brand) 13%, transparent);
-  color: var(--brand);
-  font-weight: 600;
-}
-
-/* ── 手機底部 tab bar ── */
-.tabbar {
-  background: color-mix(in oklab, var(--bg-elevated) 88%, transparent);
-  border-top: 1px solid var(--border);
-  backdrop-filter: blur(14px) saturate(1.6);
-  -webkit-backdrop-filter: blur(14px) saturate(1.6);
-  /* iOS 底部安全區:home indicator 不要蓋住 tab */
-  padding-bottom: var(--safe-b);
-}
-/* 六個 tab 要能塞進 320px 寬的機身,所以字級與內距都壓到下限,
-   而且 min-width: 0 讓 flex 項目真的可以被壓縮(預設 auto 會撐開)。 */
-.tab-link {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.125rem;
-  min-height: 56px;
-  padding: 0.4rem 0.0625rem;
-  font-size: 0.625rem;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--text-muted);
-  transition: color 0.15s ease, transform 0.12s ease;
-}
-.tab-link:active {
-  transform: scale(0.93);
-}
-.tab-link.is-active {
-  color: var(--brand);
-  font-weight: 600;
-}
-.tab-icon {
-  display: grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 1.75rem;
-  border-radius: 999px;
-  transition: background-color 0.18s ease;
-}
-.tab-link.is-active .tab-icon {
-  background: color-mix(in oklab, var(--brand) 15%, transparent);
-}
-
-/* ── 內容區底部留白 ──
-   有 tab bar 時要多留 tab 高度 + iOS 安全區,內容才不會被遮住。 */
-.page-shell {
-  padding-bottom: 2.5rem;
-}
-.page-shell.has-tabbar {
-  padding-bottom: calc(56px + var(--safe-b) + 1.5rem);
-}
-@media (min-width: 48rem) {
-  /* md 以上底部 tab bar 隱藏,不需要那段留白 */
-  .page-shell.has-tabbar {
-    padding-bottom: 3rem;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rail-link,
-  .tab-link,
-  .tab-icon {
-    transition: none;
-  }
-  .rail-link:active,
-  .tab-link:active {
-    transform: none;
-  }
-}
-</style>

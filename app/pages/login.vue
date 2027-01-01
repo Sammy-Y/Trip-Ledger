@@ -57,20 +57,17 @@ function switchMode() {
 </script>
 
 <template>
-  <div class="min-h-dvh grid place-items-center px-4 py-10">
+  <div class="grid min-h-dvh place-items-center px-4 py-10">
     <div class="w-full max-w-sm space-y-6">
-      <div class="text-center space-y-1">
-        <span class="grid place-items-center w-14 h-14 rounded-2xl mx-auto"
-              style="background: color-mix(in oklab, var(--brand) 13%, transparent); color: var(--brand)">
-          <Icon name="lucide:luggage" size="26" />
-        </span>
-        <h1 class="text-2xl font-bold pt-2">{{ title }}</h1>
-        <p class="text-sm" style="color: var(--text-muted)">
+      <div class="space-y-1 text-center">
+        <UiIconTile icon="lucide:luggage" size="lg" class="mx-auto" />
+        <h1 class="pt-2 text-2xl font-semibold tracking-tight">{{ title }}</h1>
+        <p class="text-sm text-muted-foreground">
           帳號是為了讓你換手機之後還找得回自己的旅程。
         </p>
       </div>
 
-      <form class="card p-5 space-y-4" @submit.prevent="submit">
+      <ScCard as="form" class="space-y-4 p-5" @submit.prevent="submit">
         <UiAppField
           v-model="form.email" label="Email" type="email"
           placeholder="you@example.com" autocomplete="email" required autofocus />
@@ -86,27 +83,26 @@ function switchMode() {
           :hint="mode === 'register' ? '至少 10 個字' : undefined"
           required />
 
-        <p v-if="errorMessage" class="text-sm" style="color: var(--debit)">{{ errorMessage }}</p>
+        <UiNotice v-if="errorMessage" tone="debit">{{ errorMessage }}</UiNotice>
 
         <UiAppButton type="submit" variant="primary" block :loading="busy" :disabled="!canSubmit">
           {{ title }}
         </UiAppButton>
-      </form>
+      </ScCard>
 
-      <div class="text-center text-sm space-y-3">
+      <div class="space-y-1 text-center text-sm">
         <p>
-          <span style="color: var(--text-muted)">
+          <span class="text-muted-foreground">
             {{ mode === 'login' ? '還沒有帳號?' : '已經有帳號了?' }}
           </span>
-          <button type="button" class="ml-1 font-medium" style="color: var(--brand)" @click="switchMode">
+          <UiAppButton variant="link" size="sm" class="ml-1 px-1" @click="switchMode">
             {{ mode === 'login' ? '建立一個' : '改用登入' }}
-          </button>
+          </UiAppButton>
         </p>
-        <p class="pt-1">
-          <NuxtLink to="/" class="text-sm" style="color: var(--text-muted)">
-            <Icon name="lucide:arrow-left" class="inline" size="14" />
+        <p>
+          <UiAppButton variant="plain" size="sm" to="/" icon="lucide:arrow-left" class="text-muted-foreground">
             不用帳號也能記帳
-          </NuxtLink>
+          </UiAppButton>
         </p>
       </div>
     </div>

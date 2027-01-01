@@ -5,8 +5,8 @@ import { formatMoney } from '~~/shared/money';
  * 某個幣別裡「一個人的淨額」一列。自動註冊名稱是 <SettleMemberBalanceRow>。
  *
  * 淨額語意(分帳的核心):
- *   > 0 = 應收,他先墊了錢,別人要還他 → --credit(綠)
- *   < 0 = 應付,他要還別人            → --debit(紅)
+ *   > 0 = 應收,他先墊了錢,別人要還他 → credit(綠)
+ *   < 0 = 應付,他要還別人            → debit(紅)
  *   = 0 = 已結清                     → 灰
  * 上色與 +/- 交給 <UiMoney signed> 統一處理,這裡不自己算顏色。
  *
@@ -35,13 +35,6 @@ const props = withDefaults(defineProps<{
   ratio: 0,
 });
 
-function initial(name: string): string {
-  const trimmed = name.trim();
-  return trimmed ? [...trimmed][0]! : '?';
-}
-
-const avatarInitial = computed(() => initial(props.name));
-
 const state = computed<'credit' | 'debit' | 'zero'>(() => {
   if (props.netMinor > 0) return 'credit';
   if (props.netMinor < 0) return 'debit';
@@ -61,13 +54,6 @@ const barWidth = computed(() => {
 });
 const showBar = computed(() => barWidth.value > 0 && state.value !== 'zero');
 
-const barStyle = computed(() => {
-  const width = `${barWidth.value}%`;
-  return state.value === 'credit'
-    ? { left: '50%', width, background: 'var(--credit)' }
-    : { right: '50%', width, background: 'var(--debit)' };
-});
-
 const rowLabel = computed(() => {
   const amount = formatMoney(Math.abs(props.netMinor), props.currency);
   if (state.value === 'credit') return `${props.name} 應收 ${amount}`;
@@ -79,11 +65,11 @@ const rowLabel = computed(() => {
 <template>
   <div class="px-4 py-3" :aria-label="rowLabel">
     <div class="flex items-center gap-3">
-      <span class="avatar" :class="`avatar-${state}`">{{ avatarInitial }}</span>
+      <UiPersonAvatar :name="name" :tone="state === 'zero' ? 'neutral' : state" />
 
       <div class="min-w-0 flex-1">
         <p class="truncate text-sm leading-tight font-medium">{{ name }}</p>
-        <p class="mt-0.5 text-[0.6875rem] leading-none text-[var(--text-muted)]">
+        <p class="mt-1 text-xs leading-none text-muted-foreground">
           {{ stateLabel }}
         </p>
       </div>
@@ -92,55 +78,13 @@ const rowLabel = computed(() => {
     </div>
 
     <!-- 相對長度 bar。中線 = 0,右綠應收 / 左紅應付 -->
-    <div v-if="showBar" class="track" aria-hidden="true">
-      <span class="tick" />
-      <span class="fill" :style="barStyle" />
+    <div v-if="showBar" class="relative mt-2.5 h-1 rounded-full bg-muted" aria-hidden="true">
+      <span class="absolute inset-y-0 left-1/2 w-px bg-border" />
+      <span
+        class="absolute inset-y-0 rounded-full"
+        :class="state === 'credit' ? 'left-1/2 bg-credit' : 'right-1/2 bg-debit'"
+        :style="{ width: `${barWidth}%` }"
+      />
     </div>
   </div>
 </template>
-
-<style scoped>
-.avatar {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 999px;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1;
-}
-.avatar-credit {
-  background: color-mix(in oklab, var(--credit) 14%, transparent);
-  color: var(--credit);
-}
-.avatar-debit {
-  background: color-mix(in oklab, var(--debit) 14%, transparent);
-  color: var(--debit);
-}
-.avatar-zero {
-  background: var(--bg-sunken);
-  color: var(--text-muted);
-}
-
-.track {
-  position: relative;
-  height: 0.25rem;
-  margin-top: 0.625rem;
-  border-radius: 999px;
-  background: var(--bg-sunken);
-}
-.tick {
-  position: absolute;
-  inset-block: 0;
-  left: 50%;
-  width: 1px;
-  background: var(--border);
-}
-.fill {
-  position: absolute;
-  inset-block: 0;
-  border-radius: 999px;
-}
-</style>

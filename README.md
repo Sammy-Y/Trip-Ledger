@@ -46,6 +46,11 @@ Nuxt 4 · TypeScript · Cloudflare Workers · D1
 - **公費投入是勾選式的** — 「今天大家各拿 5,000 出來」勾人、金額填一次,一次原子寫入
 - **兩種分攤方式** — 均分 / 指定金額,只列實際參與的人
 - **總覽頁** — 一頁看完:公費剩多少、逐幣別總花費、每人合計與淨額
+- **取消已還款** — 「標記已還款」按錯了,結算頁的「已還款紀錄」可以刪掉,金額立刻重算。
+  只列自己記的人對人還款;結算回合寫的要撤銷整輪,公費的投入 / 退還在總覽頁處理
+- **複製支出** — 支出明細的「複製一筆」帶著原本的內容開表單,日期換成今天,送出是新增一筆
+- **記帳情境記在手機** — 每趟旅程記住上次的付款人、幣別、現金/刷卡、常用分類與分攤組合,
+  下一筆直接帶入。只存在這台手機的 localStorage,不跟旅伴同步
 - **匯率在記帳當下 snapshot** — 取「消費當日」而非「查詢當下」,每筆可手動覆寫。
   當時抓不到匯率的支出,之後每次同步都會回頭補寫(否則那筆的換算金額會**每天漂移**)
 - **只有刷卡加手續費** — 國外交易手續費預設 **1.5%**(Visa / MC / JCB 實務值),每筆可自訂。
@@ -69,6 +74,7 @@ Nuxt 4 · TypeScript · Cloudflare Workers · D1
 - **[Cloudflare Workers](https://developers.cloudflare.com/workers/)** — 部署目標,scale to zero
 - **[Cloudflare D1](https://developers.cloudflare.com/d1/)** — SQLite,無連線池問題
 - **[Tailwind CSS v4](https://tailwindcss.com)** — 設定寫在 CSS 的 `@theme`
+- **[shadcn-vue](https://www.shadcn-vue.com)**(底層是 Reka UI)+ vue-sonner — 元件原始碼直接放在 repo 裡
 - **[@vite-pwa/nuxt](https://vite-pwa-org.netlify.app/frameworks/nuxt)** — PWA + 自訂 service worker
 
 <details>
@@ -134,13 +140,21 @@ app/
     t/[trip]/members.vue      成員（可改名 / 刪除）+ 公費 + 分享連結
   components/
     expense/  ExpenseForm · PayerEditor · SplitEditor · ExpenseRow · ExpenseDetail
-    settle/   TransferCard · MemberBalanceRow
-              RoundPanel ★ · RoundItemList · RoundTransferList · RoundHistoryCard
-    plan/     ReservationCard
-    ui/       AppButton · AppField · AppSheet · Money · EmptyState · LoadingBlock
+    settle/   TransferCard · TransferSummary · MemberBalanceRow
+              RoundPanel ★ · RoundItemList · RoundTransferList · RoundHistoryCard · RepaymentList
+    fx/       ExchangeSheet · WalletSection
+    plan/     ReservationCard · ZoneCheck
+    shadcn/   shadcn-vue 的產生檔,<ScXxx>
+    ui/       共用元件,<UiXxx>:AppButton · AppField · AppSelect · AmountInput
+              DatePicker · TimePicker · Segmented · QuickChips · ToggleRow · Disclosure
+              AppSheet · ConfirmSheet · Notice · AppToaster
+              SectionHeader · FieldGroup · StatRow · IconTile · PersonAvatar
+              Money · EmptyState · LoadingBlock
+  lib/          date · expense · split · transfer-text · confirm-snapshot · utils（要自己 import）
   composables/  useApi · useTrip · useTripId · usePushSubscription
+                useAuth · useEntryDefaults · useShareText · useToast
   service-worker/sw.ts        自訂 SW：接收推播,再打 POST /api/push/notices 取內容
-  assets/css/main.css         設計系統（CSS 變數 + 深色模式）
+  assets/css/main.css         設計系統（token,只有淺色）
 
 server/
   api/            41 支端點：31 支在 trips/[trip]/ 底下（全部驗旅程權限）、
@@ -948,9 +962,11 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | `sql-safety.test.ts` | 2 | **掃描原始碼**,把 SQL 插值 / 串接 / 動態子句本身當失敗 |
 | `schema-types.test.ts` | 26 | `schema.sql` ↔ `shared/types.ts` 欄位一致 |
 | `cron-config.test.ts` | 8 | `nuxt.config.ts` ↔ `wrangler.jsonc` 的 cron 同步 |
-| `vue-compile.test.mjs` | 30 | 所有 SFC 實際編譯 |
+| `vue-compile.test.mjs` | 118 | 所有 SFC 實際編譯 |
+| `app-lib.test.ts` | 47 | `app/lib` 的純函式:裝置時區的日期、佔位說明、剩下的平分、結算確認框的快照比對 |
 | `settle.fuzz.ts` | 20000 | 隨機案例:全部歸零、不漏帳、轉帳 ≤ n−1 筆 |
 | `api.test.ts` | 83 | 真實 HTTP + 真實 D1:驗證、結算、還款、刪除 |
+| `api.settlements.test.ts` | — | **取消已還款**:取消後欠款回得來、回合寫的轉帳與公費金流碰不到、別趟旅程與沒有權限的人一律 404 |
 | `api.features.test.ts` | 143(有設 VAPID 時 145) | 公費收支(信封那一本獨立對帳)、成員改名/刪除防護、刷卡手續費、訂位兩個時間 |
 | `api.concurrency.test.ts` | 42 | **併發競態**:`Promise.all` 打同一組端點 —— 結算 + 標記已還款的 3ms 空窗、兩支手機同時退還公費 |
 | `api.access.test.ts` | 100 | **存取控制**:旅程之間互不可見、id 不是憑證、editor 拿不到 share_token、只有 owner 能刪、認領無主旅程、登出後看不到東西 |
@@ -1012,9 +1028,77 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 - **任何要把轉帳寫進資料庫的路徑,都必須先自己證明輸入是零和的**
   (`assertZeroSum`)。`minCashFlow` 對非零和輸入不會拋錯,只會靜靜回傳
   不完整的清單 —— 不要指望下游會抱怨。
-- **顏色一律走 CSS 變數**(`--credit` / `--debit` / `--text-muted` …),
-  不要寫 `dark:` 前綴或硬 hex。深色模式由 `prefers-color-scheme` 自動處理。
+- **顏色一律走 token**(`text-credit`、`bg-muted` …),不要硬寫 hex;規則見下面的 UI 規範。
 - 所有金額顯示加 `.tnum`(等寬數字),欄位才不會跳動。
+
+### UI 規範
+
+**只有淺色。** 不寫 `dark:`、不寫 `prefers-color-scheme`。產生檔裡帶的 `dark:` class
+在 `main.css` 被改成只認 `.dark`,而我們永遠不加那個 class。
+外觀是近白底、白卡片、1px 細邊框、幾乎不用陰影,層次靠字級與留白。
+可點的東西至少 44px。
+
+**Token**(定義在 `app/assets/css/main.css`):
+
+| utility | 用途 |
+|---|---|
+| `bg-background` `text-foreground` | 頁面底色、內文 |
+| `bg-card` | 卡片 |
+| `bg-muted` `text-muted-foreground` | 次要底色、次要文字 |
+| `bg-primary` `text-primary-foreground` | 墨色,只給主要按鈕與選取狀態 |
+| `border` `border-input` `ring-ring` | 邊框、輸入框邊框、focus 外框 |
+| `text-credit` `bg-credit/10` | 應收(綠) |
+| `text-debit` `bg-debit/10` | 應付(紅) |
+| `text-warn` `bg-warn/10` | 警示(琥珀) |
+| `bg-destructive` | 刪除這類無法復原的動作 |
+
+彩色只留給金額與狀態語意;公費圖示、分類標籤用中性色。
+
+**元件分兩層:**
+
+| 目錄 | 標籤 | 是什麼 |
+|---|---|---|
+| `app/components/shadcn/` | `<ScXxx>` | shadcn-vue 的產生檔,自動註冊。沒人用的就整個資料夾刪掉 |
+| `app/components/ui/` | `<UiXxx>` | 這個 App 的共用元件,自動註冊。用法寫在各檔開頭的註解 |
+
+> [!WARNING]
+> `nuxt.config.ts` 的 `shadcn.componentDir` **不可以指到 `app/components/ui`**。
+> 模組會讓那個目錄停止被 Nuxt 掃描,只註冊有 `index.ts` 的子資料夾,
+> `<UiXxx>` 會整批消失。
+
+**每種重複的模式只有一個共用元件**,頁面裡不要手刻,也不用原生外觀的控制項:
+
+| 要做什麼 | 用 |
+|---|---|
+| 按鈕 | `UiAppButton` |
+| 有標籤的欄位 / 一組控制項的標題 | `UiAppField` / `UiFieldGroup` |
+| 下拉、日期、時間 | `UiAppSelect`、`UiDatePicker`、`UiTimePicker` |
+| 列內的金額、百分比輸入 | `UiAmountInput` |
+| 分段切換與 chip | `UiSegmented`(單選切換);`UiQuickChips`(點了就套用、再點一次也有反應的膠囊快捷鈕,例如常用分類、日期快選) |
+| 勾選、開關 | `UiToggleRow` |
+| 收合 | `UiDisclosure` |
+| 底部面板 / 確認對話框 | `UiAppSheet` / `UiConfirmSheet` |
+| 留在畫面上的提示 | `UiNotice` |
+| 區塊標題、「名稱 + 金額」的一列 | `UiSectionHeader`、`UiStatRow` |
+| 頭像、圖示色塊、金額 | `UiPersonAvatar`、`UiIconTile`、`UiMoney` |
+| 卡片 | `<ScCard>`(只有外框,padding 自己給;`as` 指定標籤) |
+| 空狀態、骨架 | `UiEmptyState`、`UiLoadingBlock` |
+| 筆數、分類標籤 | `<ScBadge variant="neutral">` |
+
+- **toast 一律用 `useToast()`**,不直接碰 vue-sonner;`UiAppToaster` 只掛在 layout。
+  toast 在面板底下,面板裡的錯誤要用 `UiNotice`。
+- **不用 Drawer**:底層的 Reka Drawer 還是 Alpha,iOS 上有鍵盤遮住輸入框的回報。
+  底部面板用 Dialog 做(`UiAppSheet`),沒有下拉關閉。
+- **不用 NumberField**:iOS 上有點擊失效的回報。數字輸入用 Input 包成
+  `UiAmountInput` / `UiAppField type="number"`,空白是 `null`、`0` 就是 `0`。
+
+**主題色有三處要一起改:**
+
+| 位置 | 值 |
+|---|---|
+| `nuxt.config.ts` 的 `theme-color` meta | `--background` 的 hex(`#fafafa`) |
+| `nuxt.config.ts` 的 manifest `theme_color` / `background_color` | 同上 |
+| `scripts/gen-icons.mjs` 的 `INK` | `--primary`(`#171717`);改完要重跑,重新產生 `public/` 的圖示 |
 
 ---
 

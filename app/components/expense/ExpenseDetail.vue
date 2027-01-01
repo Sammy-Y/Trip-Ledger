@@ -29,7 +29,7 @@ const props = withDefaults(defineProps<{
   potId: null,
 });
 
-defineEmits<{ edit: []; delete: [] }>();
+defineEmits<{ edit: []; delete: []; duplicate: [] }>();
 
 function nameOf(id: string): string {
   return props.names.get(id) ?? '未知成員';
@@ -130,11 +130,13 @@ const midRate = computed(() => props.expense.fx_rate);
 const overrideRate = computed(() => props.expense.fx_rate_override);
 /** override 優先(使用者照信用卡帳單回填的才是真的) */
 const usedRate = computed(() => overrideRate.value ?? midRate.value);
-const effectiveRate = computed(() => (
-  usedRate.value == null ? null : usedRate.value * (1 + markupPct.value / 100)
-));
+/** 自訂匯率是照帳單回填的實付匯率,手續費已經含在裡面,不再乘加成 */
+const effectiveRate = computed(() => {
+  if (overrideRate.value != null) return overrideRate.value;
+  return midRate.value == null ? null : midRate.value * (1 + markupPct.value / 100);
+});
 
-/** 和 server 的 convertToBase 同一套算法,顯示出來的數字才會跟結算頁一致 */
+/** 沒有自訂匯率時和 server 的 convertToBase 同一套算法,數字才會跟結算頁一致 */
 const convertedMinor = computed<number | null>(() => {
   if (isBaseCurrency.value) return amountMinor.value;
   if (effectiveRate.value == null) return null;
@@ -183,14 +185,14 @@ const createdText = computed(() => {
 </script>
 
 <template>
-  <div class="border-t px-4 pt-3.5 pb-4" style="border-color: var(--border); background: var(--bg-sunken)">
+  <div class="border-t bg-muted/50 px-4 pt-3.5 pb-4">
     <!-- 金額本體:原幣 + 換算估算值 -->
     <div class="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
       <div class="flex items-baseline gap-2">
         <UiMoney :minor="amountMinor" :currency="expense.currency" size="lg" />
-        <span class="text-xs text-[var(--text-muted)]">{{ currencyLabel }}</span>
+        <span class="text-xs text-muted-foreground">{{ currencyLabel }}</span>
       </div>
-      <p v-if="!isBaseCurrency" class="text-xs text-[var(--text-muted)]">
+      <p v-if="!isBaseCurrency" class="text-xs text-muted-foreground">
         <template v-if="convertedMinor != null">
           ≈ <span class="tnum">{{ formatMoney(convertedMinor, baseCurrency) }}</span>
           <span class="ml-1">({{ baseLabel }}估算)</span>
@@ -200,35 +202,31 @@ const createdText = computed(() => {
     </div>
 
     <!-- 付款人 vs 分攤:兩組不同的人,並排放才看得出差別 -->
-    <div class="grid gap-4 md:grid-cols-2 md:gap-6">
+    <!-- grid-cols-1:手機上的 auto 欄會被不換行的長名字撐寬,金額就被切掉 -->
+    <div class="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6">
       <!-- ── 誰墊的錢 ── -->
       <section>
-        <h4 class="sect-title">
-          <Icon name="lucide:wallet" size="13" />
-          <span>誰付的錢</span>
-          <span v-if="payerLines.length > 1" class="sect-count">{{ payerLines.length }} 人</span>
-        </h4>
+        <UiSectionHeader
+          as="h4" size="xs" icon="lucide:wallet" title="誰付的錢" class="mb-1.5"
+          :count="payerLines.length > 1 ? `${payerLines.length} 人` : undefined"
+        />
 
-        <ul v-if="payerLines.length" class="lines">
-          <li v-for="line in payerLines" :key="line.key">
-            <span class="truncate">{{ line.name }}</span>
-            <UiMoney :minor="line.minor" :currency="expense.currency" size="sm" />
-          </li>
-          <li v-if="!singlePayer" class="total">
-            <span>付款合計</span>
+        <ul v-if="payerLines.length">
+          <UiStatRow v-for="line in payerLines" :key="line.key" as="li">
+            <template #label><span class="truncate text-foreground">{{ line.name }}</span></template>
+            <UiMoney :minor="line.minor" :currency="expense.currency" />
+          </UiStatRow>
+          <UiStatRow v-if="!singlePayer" as="li" label="付款合計" class="mt-1 border-t border-dashed pt-1.5">
             <UiMoney :minor="payerTotal" :currency="expense.currency" size="sm" />
-          </li>
+          </UiStatRow>
         </ul>
-        <p v-else class="empty">沒有記錄付款人。</p>
+        <p v-else class="text-sm text-muted-foreground">沒有記錄付款人。</p>
 
-        <p v-if="payerDiff !== 0 && payerLines.length" class="mismatch">
-          <Icon name="lucide:triangle-alert" size="13" class="mt-0.5 shrink-0" />
-          <span>
-            付款合計比支出金額
-            {{ payerDiff > 0 ? '多' : '少' }}
-            <span class="tnum">{{ formatMoney(Math.abs(payerDiff), expense.currency) }}</span>
-          </span>
-        </p>
+        <UiNotice v-if="payerDiff !== 0 && payerLines.length" variant="inline" tone="warn" class="mt-2">
+          付款合計比支出金額
+          {{ payerDiff > 0 ? '多' : '少' }}
+          <span class="tnum">{{ formatMoney(Math.abs(payerDiff), expense.currency) }}</span>
+        </UiNotice>
       </section>
 
       <!--
@@ -237,11 +235,12 @@ const createdText = computed(() => {
         這一筆花掉之後沒有人要再付給誰,列出來只會讀成「兩個人各欠一筆」。
       -->
       <section>
-        <h4 class="sect-title">
-          <Icon :name="paidByPot ? 'lucide:piggy-bank' : (isPersonal ? 'lucide:user' : 'lucide:users')" size="13" />
-          <span>{{ paidByPot ? '怎麼算的' : (isPersonal ? '記在誰身上' : '誰要分攤') }}</span>
-          <span v-if="!paidByPot && !isPersonal && shareLines.length" class="sect-count">{{ shareLines.length }} 人</span>
-        </h4>
+        <UiSectionHeader
+          as="h4" size="xs" class="mb-1.5"
+          :icon="paidByPot ? 'lucide:piggy-bank' : (isPersonal ? 'lucide:user' : 'lucide:users')"
+          :title="paidByPot ? '怎麼算的' : (isPersonal ? '記在誰身上' : '誰要分攤')"
+          :count="!paidByPot && !isPersonal && shareLines.length ? `${shareLines.length} 人` : undefined"
+        />
 
         <!--
           `&& shareLines.length` 是刻意的:完全沒有分攤紀錄的公費支出要落回
@@ -249,7 +248,7 @@ const createdText = computed(() => {
           (API 兩支端點都驗過合計,所以只有匯入腳本 / 手動 SQL 造得出這種列 ——
            而那正是 findUnbalancedExpenses 存在的理由,畫面不能反而變成一片正常。)
         -->
-        <p v-if="paidByPot && shareLines.length" class="text-sm leading-relaxed text-[var(--text-muted)]">
+        <p v-if="paidByPot && shareLines.length" class="text-sm leading-relaxed text-muted-foreground">
           直接從{{ payerLines[0]?.name }}扣掉,不是誰先墊的 ——
           這筆會讓{{ payerLines[0]?.name }}的剩餘少
           <UiMoney :minor="amountMinor" :currency="expense.currency" size="sm" />,
@@ -258,22 +257,21 @@ const createdText = computed(() => {
         </p>
 
         <template v-else>
-          <ul v-if="shareLines.length" class="lines">
-            <li v-for="line in shareLines" :key="line.key">
-              <span class="truncate">{{ line.name }}</span>
-              <UiMoney :minor="line.minor" :currency="expense.currency" size="sm" />
-            </li>
-            <li v-if="shareLines.length > 1" class="total">
-              <span>分攤合計</span>
+          <ul v-if="shareLines.length">
+            <UiStatRow v-for="line in shareLines" :key="line.key" as="li">
+              <template #label><span class="truncate text-foreground">{{ line.name }}</span></template>
+              <UiMoney :minor="line.minor" :currency="expense.currency" />
+            </UiStatRow>
+            <UiStatRow v-if="shareLines.length > 1" as="li" label="分攤合計" class="mt-1 border-t border-dashed pt-1.5">
               <UiMoney :minor="shareTotal" :currency="expense.currency" size="sm" />
-            </li>
+            </UiStatRow>
           </ul>
-          <p v-else class="empty">
+          <p v-else class="text-sm text-muted-foreground">
             {{ isPersonal ? '沒有指定歸屬。' : '沒有分攤紀錄,這筆不會進結算。' }}
           </p>
         </template>
 
-        <p v-if="splitHint" class="mt-1.5 text-[0.6875rem] text-[var(--text-muted)]">
+        <p v-if="splitHint" class="mt-1.5 text-xs text-muted-foreground">
           {{ splitHint }}
         </p>
 
@@ -282,31 +280,30 @@ const createdText = computed(() => {
           任何畫面說得出來,警告是唯一的線索。少了它,一筆壞掉的公費支出
           在明細頁看起來會完全正常,而結算頁那邊已經被 blocked_reason 擋死了。
         -->
-        <p v-if="shareDiff !== 0 && (shareLines.length || paidByPot)" class="mismatch">
-          <Icon name="lucide:triangle-alert" size="13" class="mt-0.5 shrink-0" />
-          <span>
-            分攤合計比支出金額
-            {{ shareDiff > 0 ? '多' : '少' }}
-            <span class="tnum">{{ formatMoney(Math.abs(shareDiff), expense.currency) }}</span>
-          </span>
-        </p>
+        <UiNotice
+          v-if="shareDiff !== 0 && (shareLines.length || paidByPot)"
+          variant="inline" tone="warn" class="mt-2"
+        >
+          分攤合計比支出金額
+          {{ shareDiff > 0 ? '多' : '少' }}
+          <span class="tnum">{{ formatMoney(Math.abs(shareDiff), expense.currency) }}</span>
+        </UiNotice>
       </section>
     </div>
 
     <!-- ── 匯率:可稽核的關鍵。哪一天、哪裡來的、有沒有加價差 ── -->
-    <section v-if="!isBaseCurrency" class="mt-4 rounded-xl p-3" style="background: var(--bg)">
-      <h4 class="sect-title">
-        <Icon name="lucide:arrow-right-left" size="13" />
-        <span>換算匯率</span>
-        <span v-if="overrideRate != null" class="sect-count">手動指定</span>
-        <span v-else-if="isApproximateSource" class="sect-count">近似</span>
-      </h4>
+    <section v-if="!isBaseCurrency" class="mt-4 border-t pt-3">
+      <UiSectionHeader as="h4" size="xs" icon="lucide:arrow-right-left" title="換算匯率" class="mb-1.5">
+        <template v-if="overrideRate != null || isApproximateSource" #action>
+          <ScBadge variant="neutral">{{ overrideRate != null ? '手動指定' : '近似' }}</ScBadge>
+        </template>
+      </UiSectionHeader>
 
       <template v-if="usedRate != null">
-        <p class="text-sm font-medium text-[var(--text)]">
+        <p class="text-sm font-medium text-foreground">
           <span class="tnum">{{ rateLine }}</span>
         </p>
-        <dl class="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[0.6875rem] text-[var(--text-muted)]">
+        <dl class="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[0.6875rem] text-muted-foreground">
           <dt>採用匯率</dt>
           <dd class="tnum">
             {{ fmtRate(usedRate) }}
@@ -318,7 +315,7 @@ const createdText = computed(() => {
             <dd class="tnum">{{ fmtRate(midRate) }}</dd>
           </template>
 
-          <template v-if="markupPct">
+          <template v-if="markupPct && overrideRate == null">
             <dt>加計價差</dt>
             <dd class="tnum">
               {{ markupPct > 0 ? '+' : '' }}{{ markupPct }}%
@@ -336,30 +333,24 @@ const createdText = computed(() => {
             <dd class="break-all">{{ expense.fx_rate_source }}</dd>
           </template>
         </dl>
-        <p class="mt-2 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+        <p class="mt-2 text-[0.6875rem] leading-relaxed text-muted-foreground">
           換算值為估算。刷卡以店家請款日的匯率計價,實際金額以銀行帳單為準。
         </p>
       </template>
-      <p v-else class="text-xs leading-relaxed text-[var(--text-muted)]">
+      <p v-else class="text-xs leading-relaxed text-muted-foreground">
         這筆沒有存到匯率,所以不會計入本位幣的合計。之後可以照帳單回填。
       </p>
     </section>
 
     <!-- ── 備註 ── -->
     <section v-if="expense.note" class="mt-4">
-      <h4 class="sect-title">
-        <Icon name="lucide:message-square-text" size="13" />
-        <span>備註</span>
-      </h4>
-      <p class="text-sm leading-relaxed whitespace-pre-wrap text-[var(--text)]">{{ expense.note }}</p>
+      <UiSectionHeader as="h4" size="xs" icon="lucide:message-square-text" title="備註" class="mb-1.5" />
+      <p class="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">{{ expense.note }}</p>
     </section>
 
-    <!-- ── 記錄資訊 + 刪除 ── -->
-    <div
-      class="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t pt-3"
-      style="border-color: var(--border)"
-    >
-      <p class="text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+    <!-- ── 記錄資訊 + 動作 ── -->
+    <div class="mt-4 space-y-2 border-t pt-3">
+      <p class="text-[0.6875rem] leading-relaxed text-muted-foreground">
         <span>消費日 <span class="tnum">{{ expense.spent_at }}</span></span>
         <template v-if="createdText">
           <span class="mx-1">·</span>
@@ -376,150 +367,25 @@ const createdText = computed(() => {
         這段文字也是列首那個鎖的完整版:圖示只說得出「鎖住了」,
         說不出「第幾次結算」和「怎麼解開」。
       -->
-      <span v-if="expense.settlement_round_id" class="settled-note">
-        <Icon name="lucide:lock" size="13" class="shrink-0" />
-        <span>
-          已列入{{ roundSeq ? `第 ${roundSeq} 次` : '' }}結算,不能修改或刪除。
-          要改請先到結算頁撤銷那次結算。
+      <UiNotice v-if="expense.settlement_round_id" variant="inline" icon="lucide:lock">
+        已列入{{ roundSeq ? `第 ${roundSeq} 次` : '' }}結算,不能修改或刪除。
+        要改請先到結算頁撤銷那次結算。
+      </UiNotice>
+
+      <!-- 複製是新增一筆,已結算的支出也能用,所以不受上面的鎖限制 -->
+      <div class="flex flex-wrap items-center gap-2">
+        <UiAppButton variant="outline" size="sm" icon="lucide:copy" @click="$emit('duplicate')">
+          複製一筆
+        </UiAppButton>
+        <span v-if="!expense.settlement_round_id" class="ml-auto flex items-center gap-1">
+          <UiAppButton variant="outline" size="sm" icon="lucide:pencil" @click="$emit('edit')">
+            編輯
+          </UiAppButton>
+          <UiAppButton variant="plain-destructive" size="sm" icon="lucide:trash-2" @click="$emit('delete')">
+            刪除這筆
+          </UiAppButton>
         </span>
-      </span>
-      <span v-else class="flex items-center gap-1">
-        <button type="button" class="act-btn" @click="$emit('edit')">
-          <Icon name="lucide:pencil" size="15" />
-          <span>編輯</span>
-        </button>
-        <button type="button" class="act-btn is-danger" @click="$emit('delete')">
-          <Icon name="lucide:trash-2" size="15" />
-          <span>刪除這筆</span>
-        </button>
-      </span>
+      </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-/* 顏色全部走 main.css 的 CSS 變數,深色模式自動跟著換。 */
-
-.settled-note {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 0.3rem;
-  max-width: 22rem;
-  font-size: 0.6875rem;
-  line-height: 1.5;
-  color: var(--text-muted);
-}
-
-.sect-title {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  margin-bottom: 0.5rem;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-muted);
-}
-.sect-count {
-  padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
-  font-size: 0.625rem;
-  font-weight: 500;
-  background: color-mix(in oklab, var(--brand) 12%, transparent);
-  color: var(--brand);
-}
-
-/* 每一條付款 / 分攤。金額欄固定靠右,人名再長也不會把金額推歪 */
-.lines {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  font-size: 0.875rem;
-  color: var(--text);
-}
-.lines > li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 1.75rem;
-}
-.lines > li > :first-child {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.lines > li > :last-child {
-  margin-left: auto;
-  text-align: right;
-}
-.lines > li.total {
-  margin-top: 0.25rem;
-  padding-top: 0.375rem;
-  border-top: 1px dashed var(--border);
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-
-.empty {
-  font-size: 0.8125rem;
-  color: var(--text-muted);
-}
-
-.mismatch {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.25rem;
-  margin-top: 0.5rem;
-  font-size: 0.6875rem;
-  line-height: 1.5;
-  color: var(--warn);
-}
-
-/*
- * 編輯 / 刪除:都不做成搶眼的實心鈕(明細是拿來讀的,不是拿來動手的),
- * 但點擊區維持 44px。刪除用 --debit 提示破壞性,編輯用中性色 ——
- * 兩顆並排時,顏色是唯一能防止手滑按錯的東西。
- */
-.act-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  min-height: 44px;
-  padding-inline: 0.75rem;
-  border-radius: 0.75rem;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--text-muted);
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
-}
-.act-btn.is-danger {
-  color: var(--debit);
-  /* 最後一顆的內距要抵銷掉,文字才對齊右邊的內容邊界 */
-  margin-right: -0.75rem;
-}
-@media (hover: hover) {
-  .act-btn:hover {
-    background: var(--bg);
-    color: var(--text);
-  }
-  .act-btn.is-danger:hover {
-    background: color-mix(in oklab, var(--debit) 10%, transparent);
-    color: var(--debit);
-  }
-}
-.act-btn:active {
-  transform: scale(0.98);
-  background: var(--bg);
-}
-.act-btn.is-danger:active {
-  background: color-mix(in oklab, var(--debit) 10%, transparent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .act-btn {
-    transition: none;
-  }
-  .act-btn:active {
-    transform: none;
-  }
-}
-</style>

@@ -38,6 +38,7 @@ const STICKY = new Set([
   'currency',       // ← 使用者點名的那一個
   'paymentMethod',  // 現金 / 刷卡
   'spentAt',        // 同一天的帳通常一起記
+  'dateTouched',    // 跟著 spentAt:手動指定過日期的,下一筆不能被拉回今天
   'payers',         // 常常是同一個人連付好幾筆
   'split',          // 同一群人
   'fromPot',        // 從公費付的通常不只一筆
@@ -47,7 +48,8 @@ const STICKY = new Set([
 
 /** 不是表單欄位,是元件自己的機關 —— 不參與這個契約。 */
 const NOT_A_FIELD = new Set([
-  'descriptionField',  // template ref(focus 用)
+  'amountField',       // template ref(focus 用)
+  'now',               // 時鐘,「今天 / 昨天」的基準;不是使用者填的值
 ]);
 
 // ═══════════════════════════════════════════════════════════════
@@ -99,8 +101,8 @@ group('[再記一筆] 頁面與元件的接線');
 
 check('ExpenseForm 有 defineExpose({ startNextEntry })',
   /defineExpose\(\{\s*startNextEntry\s*\}\)/.test(src));
-check('說明欄有掛 ref,focus 才找得到它',
-  /ref="descriptionField"/.test(src));
+check('金額欄有掛 ref,focus 才找得到它',
+  /ref="amountField"/.test(src));
 
 const page = readFileSync(new URL('../app/pages/t/[trip]/new.vue', import.meta.url), 'utf8');
 check('記一筆那頁有呼叫 startNextEntry()', /startNextEntry\(\)/.test(page));

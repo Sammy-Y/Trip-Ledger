@@ -165,213 +165,97 @@ const showTotal = computed(() => groups.value.length > 1);
 </script>
 
 <template>
-  <div>
-    <section v-for="g in groups" :key="g.date" class="day">
+  <div class="space-y-3.5">
+    <section v-for="g in groups" :key="g.date">
       <!-- 日期標頭 + 當天小計 -->
-      <h5 class="day-head">
+      <h5 class="flex items-center gap-2 rounded-lg bg-muted px-2.5 py-1.5">
         <span class="text-xs font-semibold">{{ g.label }}</span>
-        <span class="day-count tnum">{{ g.rows.length }} 筆</span>
-        <span class="flex-1" />
-        <UiMoney :minor="g.subtotal" :currency="currency" size="sm" />
+        <ScBadge as="span" variant="neutral" class="tnum">{{ g.rows.length }} 筆</ScBadge>
+        <UiMoney :minor="g.subtotal" :currency="currency" size="sm" class="ml-auto" />
       </h5>
 
-      <ul class="rows">
-        <li v-for="row in g.rows" :key="row.id" class="row">
+      <ul class="divide-y">
+        <li v-for="row in g.rows" :key="row.id" class="space-y-1.5 px-0.5 py-3">
           <!-- 項目 + 金額 -->
           <div class="flex items-baseline gap-3">
-            <p class="min-w-0 flex-1 text-sm leading-snug font-medium">{{ row.description }}</p>
+            <p class="min-w-0 flex-1 text-sm leading-snug font-medium break-words">{{ row.description }}</p>
             <UiMoney :minor="row.minor" :currency="currency" class="shrink-0" />
           </div>
 
           <!-- 誰付的錢 -->
-          <p class="meta">
-            <Icon name="lucide:wallet" size="12" class="mt-0.5 shrink-0" aria-hidden="true" />
-            <span class="meta-label">誰付的</span>
-            <span class="chips">
-              <template v-if="row.singlePayer">
-                <span class="chip" :class="{ 'chip-pot': row.payers[0]?.isPot }">
-                  {{ row.payers[0]?.name }}
-                </span>
-              </template>
-              <template v-else-if="row.payers.length">
-                <span
+          <p class="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
+            <Icon name="lucide:wallet" size="12" class="mt-1 shrink-0" aria-hidden="true" />
+            <span class="w-14 shrink-0">誰付的</span>
+            <span class="flex min-w-0 flex-wrap gap-1">
+              <template v-if="row.payers.length">
+                <ScBadge
                   v-for="c in row.payers"
                   :key="c.key"
-                  class="chip"
-                  :class="{ 'chip-pot': c.isPot }"
+                  as="span"
+                  variant="neutral"
+                  class="max-w-full shrink flex-wrap whitespace-normal"
                 >
-                  {{ c.name }}
-                  <span class="chip-amount tnum">{{ formatMoney(c.minor, currency) }}</span>
-                </span>
+                  <Icon v-if="c.isPot" name="lucide:piggy-bank" aria-hidden="true" />
+                  <span class="min-w-0 break-all">{{ c.name }}</span>
+                  <!-- 單一付款人且付全額:金額就是上面那個,不必再寫 -->
+                  <span v-if="!row.singlePayer" class="tnum font-normal text-muted-foreground">{{ formatMoney(c.minor, currency) }}</span>
+                </ScBadge>
               </template>
-              <span v-else class="chip chip-missing">沒有記錄付款人</span>
+              <ScBadge v-else as="span" variant="warn">沒有記錄付款人</ScBadge>
             </span>
           </p>
 
           <!-- 誰欠多少(分攤)。和付款人是兩組不同的人,所以分兩行列 -->
-          <p class="meta">
-            <Icon name="lucide:users" size="12" class="mt-0.5 shrink-0" aria-hidden="true" />
-            <span class="meta-label">誰要分攤</span>
-            <span class="chips">
-              <span
+          <p class="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
+            <Icon name="lucide:users" size="12" class="mt-1 shrink-0" aria-hidden="true" />
+            <span class="w-14 shrink-0">誰要分攤</span>
+            <span class="flex min-w-0 flex-wrap gap-1">
+              <ScBadge
                 v-for="c in row.shares"
                 :key="c.key"
-                class="chip"
-                :class="{ 'chip-pot': c.isPot }"
+                as="span"
+                variant="neutral"
+                class="max-w-full shrink flex-wrap whitespace-normal"
               >
-                {{ c.name }}
-                <span class="chip-amount tnum">{{ formatMoney(c.minor, currency) }}</span>
-              </span>
-              <span v-if="!row.shares.length" class="chip chip-missing">沒有分攤紀錄</span>
+                <Icon v-if="c.isPot" name="lucide:piggy-bank" aria-hidden="true" />
+                <span class="min-w-0 break-all">{{ c.name }}</span>
+                <span class="tnum font-normal text-muted-foreground">{{ formatMoney(c.minor, currency) }}</span>
+              </ScBadge>
+              <ScBadge v-if="!row.shares.length" as="span" variant="warn">沒有分攤紀錄</ScBadge>
             </span>
           </p>
 
-          <p v-if="row.note" class="note">
-            <Icon name="lucide:message-square-text" size="12" class="mt-0.5 shrink-0" aria-hidden="true" />
-            <span class="min-w-0 whitespace-pre-wrap">{{ row.note }}</span>
-          </p>
+          <UiNotice v-if="row.note" variant="inline" icon="lucide:message-square-text">
+            <span class="whitespace-pre-wrap">{{ row.note }}</span>
+          </UiNotice>
 
           <!--
             對不上就當場指名。blocked_reason 只會說「有 N 筆對不上」,
             使用者需要知道是哪一筆才修得動。
           -->
-          <p v-if="row.payerDiff !== 0" class="mismatch">
-            <Icon name="lucide:triangle-alert" size="12" class="mt-0.5 shrink-0" aria-hidden="true" />
-            <span>
-              付款合計比支出金額{{ row.payerDiff > 0 ? '多' : '少' }}
-              <span class="tnum">{{ formatMoney(Math.abs(row.payerDiff), currency) }}</span>
-              —— 這筆會擋住結算。
-            </span>
-          </p>
-          <p v-if="row.shareDiff !== 0" class="mismatch">
-            <Icon name="lucide:triangle-alert" size="12" class="mt-0.5 shrink-0" aria-hidden="true" />
-            <span>
-              分攤合計比支出金額{{ row.shareDiff > 0 ? '多' : '少' }}
-              <span class="tnum">{{ formatMoney(Math.abs(row.shareDiff), currency) }}</span>
-              —— 這筆會擋住結算。
-            </span>
-          </p>
+          <UiNotice v-if="row.payerDiff !== 0" variant="inline" tone="warn">
+            付款合計比支出金額{{ row.payerDiff > 0 ? '多' : '少' }}
+            <span class="tnum">{{ formatMoney(Math.abs(row.payerDiff), currency) }}</span>
+            —— 這筆會擋住結算。
+          </UiNotice>
+          <UiNotice v-if="row.shareDiff !== 0" variant="inline" tone="warn">
+            分攤合計比支出金額{{ row.shareDiff > 0 ? '多' : '少' }}
+            <span class="tnum">{{ formatMoney(Math.abs(row.shareDiff), currency) }}</span>
+            —— 這筆會擋住結算。
+          </UiNotice>
         </li>
       </ul>
     </section>
 
     <!-- 跨兩天以上才顯示總計:只有一天的時候那個數字已經在日期標頭上了 -->
-    <p v-if="showTotal" class="grand">
-      <span class="text-xs font-semibold">明細合計</span>
-      <span class="day-count tnum">{{ items.length }} 筆</span>
-      <span class="flex-1" />
-      <UiMoney :minor="total" :currency="currency" />
-    </p>
+    <div v-if="showTotal" class="rounded-xl bg-muted px-3 py-1.5">
+      <UiStatRow strong>
+        <template #label>
+          <span>明細合計</span>
+          <ScBadge variant="neutral" class="tnum">{{ items.length }} 筆</ScBadge>
+        </template>
+        <UiMoney :minor="total" :currency="currency" />
+      </UiStatRow>
+    </div>
   </div>
 </template>
-
-<style scoped>
-/* 顏色一律走 main.css 的變數,深色模式自動跟著換 */
-
-.day + .day {
-  margin-top: 0.875rem;
-}
-
-.day-head,
-.grand {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  padding: 0.375rem 0.625rem;
-  border-radius: 0.5rem;
-  background: var(--bg-sunken);
-  color: var(--text);
-}
-.grand {
-  margin-top: 0.875rem;
-  border: 1px solid var(--border);
-}
-
-.day-count {
-  flex-shrink: 0;
-  padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
-  font-size: 0.625rem;
-  line-height: 1.4;
-  background: color-mix(in oklab, var(--text-muted) 14%, transparent);
-  color: var(--text-muted);
-}
-
-.rows {
-  display: flex;
-  flex-direction: column;
-}
-.row {
-  padding: 0.625rem 0.125rem 0.75rem;
-}
-.row + .row {
-  border-top: 1px dashed var(--border);
-}
-
-/* 「誰付的 / 誰要分攤」一行:圖示 + 標籤 + 一排會自動換行的 chip */
-.meta {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.375rem;
-  margin-top: 0.375rem;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  color: var(--text-muted);
-}
-.meta-label {
-  flex-shrink: 0;
-  width: 3.5rem;
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.25rem;
-  padding: 0.0625rem 0.4375rem;
-  border-radius: 0.375rem;
-  background: var(--bg-sunken);
-  color: var(--text);
-  font-size: 0.75rem;
-}
-.chip-amount {
-  color: var(--text-muted);
-}
-/* 公費不是人。付款人是公費時要看得出來,不然使用者會問「這筆誰墊的」 */
-.chip-pot {
-  background: color-mix(in oklab, var(--brand) 12%, transparent);
-  color: var(--brand);
-}
-.chip-pot .chip-amount {
-  color: color-mix(in oklab, var(--brand) 78%, var(--text-muted));
-}
-.chip-missing {
-  background: color-mix(in oklab, var(--warn) 16%, transparent);
-  color: var(--text);
-}
-
-.note {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.375rem;
-  margin-top: 0.375rem;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  color: var(--text-muted);
-}
-
-.mismatch {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.25rem;
-  margin-top: 0.375rem;
-  font-size: 0.6875rem;
-  line-height: 1.5;
-  color: var(--warn);
-}
-</style>

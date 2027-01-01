@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Card } from '~/components/shadcn/card';
+
 /**
  * 骨架載入。自動註冊名稱是 <UiLoadingBlock>。
  *
@@ -8,7 +10,7 @@
  *   <UiLoadingBlock v-if="pending" :rows="4" />
  *
  * variant:
- *   'list'  每列一張 .card(支出 / 預約 / 成員列表用)
+ *   'list'  每列一張卡片(支出 / 預約 / 成員列表用)
  *   'plain' 不包卡片,只有灰條(卡片內部的區塊用)
  */
 const props = withDefaults(defineProps<{
@@ -34,33 +36,26 @@ const items = computed(() =>
     width: WIDTHS[i % WIDTHS.length]!,
   })),
 );
+
+const BAR = 'rounded-full bg-muted motion-reduce:animate-none';
 </script>
 
 <template>
-  <div class="animate-pulse space-y-2" role="status" aria-busy="true">
+  <div class="space-y-2" role="status" aria-busy="true">
     <span class="sr-only">{{ label }}</span>
 
-    <div
+    <component
+      :is="variant === 'list' ? Card : 'div'"
       v-for="item in items"
       :key="item.key"
       class="flex items-center gap-3"
-      :class="variant === 'list' ? 'card px-4 py-3.5' : 'py-1'"
+      :class="variant === 'list' ? 'px-4 py-3.5' : 'py-1'"
     >
       <div class="min-w-0 flex-1 space-y-2">
-        <div
-          class="h-3.5 rounded-full"
-          :style="{ width: item.width, background: 'var(--bg-sunken)' }"
-        />
-        <div
-          class="h-2.5 w-1/4 rounded-full"
-          style="background: var(--bg-sunken)"
-        />
+        <ScSkeleton class="h-3.5" :class="BAR" :style="{ width: item.width }" />
+        <ScSkeleton class="h-2.5 w-1/4" :class="BAR" />
       </div>
-      <div
-        v-if="amount"
-        class="h-4 w-20 shrink-0 rounded-full"
-        style="background: var(--bg-sunken)"
-      />
-    </div>
+      <ScSkeleton v-if="amount" class="h-4 w-20 shrink-0" :class="BAR" />
+    </component>
   </div>
 </template>

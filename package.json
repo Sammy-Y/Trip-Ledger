@@ -13,7 +13,7 @@
     "db:migrate:remote": "node scripts/migrate.mjs --remote",
     "test": "node scripts/test-all.mjs",
     "typecheck": "nuxt typecheck",
-    "test:api": "node --experimental-strip-types test/api.test.ts && node --experimental-strip-types test/api.features.test.ts && node --experimental-strip-types test/api.rounds.test.ts && node --experimental-strip-types test/api.concurrency.test.ts && node --experimental-strip-types test/api.access.test.ts && node --experimental-strip-types test/api.edit.test.ts && node --experimental-strip-types test/api.pot.test.ts && node --experimental-strip-types test/api.fx.test.ts",
+    "test:api": "node --experimental-strip-types test/api.test.ts && node --experimental-strip-types test/api.features.test.ts && node --experimental-strip-types test/api.rounds.test.ts && node --experimental-strip-types test/api.concurrency.test.ts && node --experimental-strip-types test/api.access.test.ts && node --experimental-strip-types test/api.edit.test.ts && node --experimental-strip-types test/api.pot.test.ts && node --experimental-strip-types test/api.fx.test.ts && node --experimental-strip-types test/api.settlements.test.ts",
     "test:features": "node --experimental-strip-types test/api.features.test.ts",
     "test:rounds": "node --experimental-strip-types test/api.rounds.test.ts",
     "preview": "nuxt build && wrangler dev",
@@ -21,7 +21,9 @@
     "test:access": "node --experimental-strip-types test/api.access.test.ts",
     "test:edit": "node --experimental-strip-types test/api.edit.test.ts",
     "test:pot": "node --experimental-strip-types test/api.pot.test.ts",
-    "test:fx": "node --experimental-strip-types test/api.fx.test.ts"
+    "test:fx": "node --experimental-strip-types test/api.fx.test.ts",
+    "test:settlements": "node --experimental-strip-types test/api.settlements.test.ts",
+    "test:lib": "node --experimental-strip-types test/app-lib.test.ts"
   },
   "dependencies": {
     "nuxt": "^4.5.2",
@@ -29,17 +31,26 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260907.1",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@internationalized/date": "^3.12.4",
+    "@lucide/vue": "^1.96.0",
     "@nuxt/icon": "2.5.1",
     "@tailwindcss/vite": "4.3.3",
     "@vite-pwa/nuxt": "^1.1.1",
+    "@vueuse/core": "14.4.0",
     "@vueuse/nuxt": "14.4.0",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
     "nitro-cloudflare-dev": "^0.2.2",
+    "reka-ui": "^2.12.0",
+    "shadcn-nuxt": "^2.9.0",
     "tailwindcss": "4.3.3",
+    "tw-animate-css": "^1.5.0",
     "typescript": "~5.9.3",
+    "vue-sonner": "^2.1.0",
     "vue-tsc": "^3.3.11",
     "workbox-precaching": "^7.4.1",
-    "wrangler": "^4.129.0",
-    "@vue/compiler-sfc": "^3.5.42"
+    "wrangler": "^4.129.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
