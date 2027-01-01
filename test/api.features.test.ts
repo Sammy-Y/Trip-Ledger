@@ -9,7 +9,8 @@
  *     （兩本分開的帳 —— 見 server/utils/ledger.ts 開頭）
  *   - 成員改名 / 刪除:有帳的人不准刪（否則 CASCADE 會無聲破壞守恆）
  *   - 刷卡手續費 fx_markup_pct:預設值、自訂值、本位幣歸零、範圍驗證
- *   - 預約:訂位時間與開放時間是兩個獨立欄位、PATCH 改訂位、訂位名字/人數
+ *   - 預約:訂位時間與開放時間是兩個獨立欄位、PATCH 改訂位、訂位名字/人數、輸入驗證
+ *   - 推播:公鑰端點、同一台裝置訂多趟、訂閱狀態、取通知內容、改期後重新提醒
  */
 import { group, check, eq, summary } from './_harness.ts';
 import { loginFixture } from './_session.ts';
@@ -369,5 +370,99 @@ const direct = await post(`/api/trips/${T}/reservations`, {
 });
 eq('新增 → 201', direct.status, 201);
 eq('有訂位時間就自動算 booked', direct.json.status, 'booked');
+
+group('[預約] 輸入驗證(壞值會讓提醒永遠不發)');
+const bad: Array<[string, J]> = [
+  ['提醒分鐘是負數', { remind_before_min: -30 }],
+  ['提醒分鐘是 null', { remind_before_min: null }],
+  ['提醒分鐘是文字', { remind_before_min: 'abc' }],
+  ['提醒分鐘是小數', { remind_before_min: 1.5 }],
+  ['提醒分鐘超過 7 天', { remind_before_min: 10081 }],
+  ['開放時間用斜線', { opens_at_utc: '2026/10/01 12:00' }],
+  ['開放時間日期不存在', { opens_at_utc: '2026-02-30T03:00:00Z' }],
+  ['開放時間是數字', { opens_at_utc: 1790000000 }],
+  ['訂位時間亂填', { booked_for_utc: 'tomorrow' }],
+  ['店名不是文字', { name: 123 }],
+  ['網址不是文字', { url: 5 }],
+  ['備註不是文字', { note: { a: 1 } }],
+  ['訂位名字不是文字', { booking_name: 7 }],
+];
+for (const [label, body] of bad) {
+  eq(`POST ${label} → 400`, (await post(`/api/trips/${T}/reservations`, { name: '驗證', ...body })).status, 400);
+  eq(`PATCH ${label} → 400`, (await patch(`/api/trips/${T}/reservations/${RID}`, body)).status, 400);
+}
+// 匯入腳本送的是沒有時區的格式,要當 UTC 而不是本地時間
+const naive = await post(`/api/trips/${T}/reservations`, { name: '匯入格式', opens_at_utc: '2026-10-01 03:00:00' });
+eq('沒有時區的時間 → 201', naive.status, 201);
+eq('當 UTC 存成 ISO', (await patch(`/api/trips/${T}/reservations/${naive.json.id}`, {})).json.opens_at_utc,
+  '2026-10-01T03:00:00Z');
+eq('帶時區的時間換算成 UTC',
+  (await patch(`/api/trips/${T}/reservations/${naive.json.id}`, { opens_at_utc: '2026-10-01T12:00+09:00' })).json.opens_at_utc,
+  '2026-10-01T03:00:00Z');
+
+group('[推播] 公鑰');
+const anon = await fetch(`${base}/api/vapid-key`);
+eq('不用登入 → 200', anon.status, 200);
+const keyBody = await anon.json() as J;
+eq('只有 publicKey 一個欄位(私鑰不能出去)', Object.keys(keyBody), ['publicKey']);
+eq('publicKey 是字串', typeof keyBody.publicKey, 'string');
+
+group('[推播] 同一台裝置訂多趟');
+const trip2 = await post('/api/trips', { name: `推播測試 ${Date.now()}`, base_currency: 'TWD', members: ['民'] });
+const T2 = trip2.json.share_token;
+const endpoint = `https://push.example.com/${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const keys = { p256dh: 'p256dh-key', auth: 'auth-key' };
+const status = async (t: string) => (await post(`/api/trips/${t}/push/status`, { endpoint })).json.subscribed;
+
+eq('訂閱前 → false', await status(T), false);
+const sub1 = await post(`/api/trips/${T}/push`, { endpoint, keys });
+eq('訂閱第一趟 → 201', [sub1.status, sub1.json], [201, { ok: true }]);
+eq('第一趟 → true', await status(T), true);
+eq('第二趟還沒訂 → false', await status(T2), false);
+eq('訂閱第二趟 → 201', (await post(`/api/trips/${T2}/push`, { endpoint, keys })).status, 201);
+eq('第二趟 → true', await status(T2), true);
+eq('重複訂閱(金鑰換了)→ 201',
+  (await post(`/api/trips/${T}/push`, { endpoint, keys: { p256dh: 'new', auth: 'new' } })).status, 201);
+eq('status 沒帶 endpoint → 400', (await post(`/api/trips/${T}/push/status`, {})).status, 400);
+
+const badSubs: Array<[string, unknown]> = [
+  ['不是網址', { endpoint: 'x', keys }],
+  ['http', { endpoint: 'http://push.example.com/a', keys }],
+  ['localhost', { endpoint: 'https://localhost/a', keys }],
+  ['IP 字面值', { endpoint: 'https://127.0.0.1/a', keys }],
+  ['十進位 IP', { endpoint: 'https://2130706433/a', keys }],
+  ['IPv6', { endpoint: 'https://[::1]/a', keys }],
+  ['內網尾碼', { endpoint: 'https://printer.local/a', keys }],
+  ['沒有 auth', { endpoint, keys: { p256dh: 'p' } }],
+  ['p256dh 不是字串', { endpoint, keys: { p256dh: 1, auth: 'a' } }],
+  ['金鑰過長', { endpoint, keys: { p256dh: 'p'.repeat(1000), auth: 'a' } }],
+];
+for (const [label, body] of badSubs) {
+  eq(`訂閱:${label} → 400`, (await post(`/api/trips/${T}/push`, body)).status, 400);
+}
+
+group('[推播] 取通知內容 / 改期後重新提醒');
+const none = await post('/api/push/notices', { endpoint: 'https://push.example.com/nobody' });
+eq('不認得的 endpoint → 空陣列', [none.status, none.json], [200, { notices: [] }]);
+
+// 發送與改期重置的細節在 reminders.test.ts(假的推播服務);這裡走一次手動觸發的端點,
+// 驗證「有沒有設 VAPID」兩種環境下各自該有的結果。推播主機解析不到,發送必定失敗,但內容已經備好。
+const due = await post(`/api/trips/${T}/reservations`, {
+  name: '快開放', note: '帶卡', opens_at_utc: new Date(Date.now() + 5 * 60_000).toISOString(),
+});
+const cron = await fetch(`${base}/api/admin/run-reminders`, {
+  method: 'POST', headers: { 'x-task-secret': process.env.NUXT_TASK_SECRET ?? '' },
+});
+eq('手動觸發提醒 → 200', cron.status, 200);
+const reminded = async (t: string, rid: string) =>
+  ((await get(`/api/trips/${t}/reservations`)).json as any[]).find((r: J) => r.id === rid)?.reminded_at;
+eq('沒有送達任何裝置 → 不標記已提醒', await reminded(T, due.json.id), null);
+
+if (keyBody.publicKey) {
+  const got = await post('/api/push/notices', { endpoint });
+  const mine = (got.json.notices as J[]).find((n) => n.reservation_id === due.json.id);
+  eq('取得到決定要發的那一筆', [mine?.name, mine?.note], ['快開放', '帶卡']);
+  check('不回 share_token', !JSON.stringify(got.json).includes(T));
+}
 
 process.exit(summary() > 0 ? 1 : 0);

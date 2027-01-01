@@ -96,6 +96,7 @@ async function potSummary(dbh: D1Database, tripId: string): Promise<PotSummary |
 export default defineEventHandler(async (event) => {
   const dbh = db(event);
   const trip = await requireTrip(event, dbh);
+  const pivot = useRuntimeConfig(event).fxBase as string;
 
   // 淨額與轉帳建議一律走 utils/ledger.ts —— 結算回合用的是同一份程式碼,
   // 兩邊絕不會漂移。也是那裡修掉「只有結算、沒有共同支出的幣別會整個消失」的問題。
@@ -136,7 +137,7 @@ export default defineEventHandler(async (event) => {
   const rateCache = new Map<string, number | null>();
   const todayRate = async (cur: string) => {
     if (!rateCache.has(cur)) {
-      const fx = await rateOn(dbh, trip.base_currency, cur, today);
+      const fx = await rateOn(dbh, trip.base_currency, cur, today, pivot);
       rateCache.set(cur, fx?.rate ?? null);
     }
     return rateCache.get(cur)!;

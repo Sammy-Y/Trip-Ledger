@@ -947,4 +947,80 @@ group('[13] 純文字編輯不准改寫匯率 snapshot(改一個錯字不該讓�
   check('清掉注入的匯率', clearRates());
 }
 
+// ═══════════════════════════════════════════════════════════════
+group('[14] PATCH 的輸入驗證和 POST 同一套,被擋時資料庫一個字都不動');
+// ═══════════════════════════════════════════════════════════════
+{
+  const c = await mkTrip('E14 驗證', ['民', '喧']);
+  const good = {
+    description: '原本', currency: 'JPY', amount: -1000,   // 負數支出:要能照原樣編輯
+    payers: [{ member_id: c.id['民'] }],
+    split: { mode: 'equal', members: [c.id['民'], c.id['喧']] },
+  };
+  const created = await add(c.T, good);
+  eq('負數支出 → 201', created.status, 201);
+  const eid = created.json.id as string;
+  eq('負數支出照原樣編輯 → 200', (await edit(c.T, eid, { ...good, description: '改說明' })).status, 200);
+  eq('改成指定金額的負數 → 200', (await edit(c.T, eid, {
+    ...good, split: { mode: 'exact', amounts: { [c.id['民']]: -400, [c.id['喧']]: -600 } },
+  })).status, 200);
+  const before = snap(await one(c.T, eid), c);
+  eq('金額仍是負的', before?.amount_minor, -1000);
+
+  for (const [name, bad] of [
+    ['kind 亂填', { kind: 'weird' }], ['payment_method 亂填', { payment_method: 'x' }],
+    ['幣別不存在', { currency: 'ZZZ' }], ['amount 換算後為 0', { amount: 0.4 }],
+    ['spent_at 空', { spent_at: '' }], ['spent_at 2/30', { spent_at: '2026-02-30' }],
+    ['override 負數', { fx_rate_override: -1 }], ['note 非字串', { note: 5 }],
+    ['個人花費兩位付款人', { kind: 'personal', amount: 1000, payers: [{ member_id: c.id['民'], amount: 600 }, { member_id: c.id['喧'], amount: 400 }] }],
+    ['split 缺 amounts', { split: { mode: 'exact' } }],
+    ['exact 正負混合', { split: { mode: 'exact', amounts: { [c.id['民']]: 500, [c.id['喧']]: -1500 } } }],
+  ] as Array<[string, J]>) {
+    const r = await edit(c.T, eid, { ...good, ...bad });
+    eq(`${name} → 400`, r.status, 400);
+  }
+  eq('資料完全沒變', snap(await one(c.T, eid), c), before);
+}
+
+// ═══════════════════════════════════════════════════════════════
+group('[15] JPY 本位旅程記 TWD:沒有直接匯率就推導交叉匯率;手填匯率不加成');
+// ═══════════════════════════════════════════════════════════════
+// 放在這支而不是別支:第 13 組會注入 (JPY, TWD) 的直接匯率(跑完清掉),
+// 同一支裡循序執行才不會看到它。
+{
+  const jpy = await mkTrip('E15 JPY 本位', ['民'], undefined, 'JPY');
+  const twd = await mkTrip('E15 對照 TWD 本位', ['民']);
+  const body = (c: Ctx, currency: string, extra: J = {}) => ({
+    kind: 'personal', description: '機場巴士', currency, amount: 1200, fx_markup_pct: 0,
+    payers: [{ member_id: c.id['民'] }],
+    split: { mode: 'exact', amounts: { [c.id['民']]: 1200 } }, ...extra,
+  });
+  const totals = async () => (await get(`/api/trips/${jpy.T}/balance`)).json.per_member?.[jpy.id['民']];
+
+  const ref = await add(twd.T, body(twd, 'JPY'));
+  const r = await add(jpy.T, body(jpy, 'TWD'));
+  eq('POST → 201', r.status, 201);
+  check('交叉匯率 = 1 / rate_TWD(JPY)',
+    Math.abs((r.json.fx_rate ?? 0) * ref.json.fx_rate - 1) < 1e-9,
+    `${r.json.fx_rate} × ${ref.json.fx_rate}`);
+  const row = await one(jpy.T, r.json.id);
+  check('來源標示為推導', /\(cross:TWD\)/.test(row?.fx_rate_source ?? ''), row?.fx_rate_source);
+  eq('沒有無法換算的筆數', (await totals())?.unconverted, 0);
+  eq('本位幣估算', (await totals())?.totalBase, Math.round(1200 * r.json.fx_rate));
+
+  // PATCH 換幣別會重抓:先改成本位幣再改回 TWD,走的是 PATCH 自己的 rateOn
+  eq('改成 JPY → 200', (await edit(jpy.T, r.json.id, body(jpy, 'JPY'))).status, 200);
+  const back = await edit(jpy.T, r.json.id, body(jpy, 'TWD'));
+  eq('改回 TWD → 200', back.status, 200);
+  eq('PATCH 也推導得出交叉匯率', back.json.fx_rate, r.json.fx_rate);
+
+  eq('手填匯率 + 加成 → 200', (await edit(jpy.T, r.json.id,
+    body(jpy, 'TWD', { fx_rate_override: 4.5, fx_markup_pct: 1.5 }))).status, 200);
+  eq('手填匯率不再加成', (await totals())?.totalBase, 5400);
+  eq('加成照樣存著', (await one(jpy.T, r.json.id))?.fx_markup_pct, 1.5);
+  eq('清掉手填匯率 → 200', (await edit(jpy.T, r.json.id,
+    body(jpy, 'TWD', { fx_markup_pct: 1.5 }))).status, 200);
+  eq('加成恢復', (await totals())?.totalBase, Math.round(1200 * r.json.fx_rate * 1.015));
+}
+
 process.exit(summary() > 0 ? 1 : 0);

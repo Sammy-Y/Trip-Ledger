@@ -3,6 +3,7 @@ import { requireTrip, uid } from '../../../utils/trip';
 import { rateOn } from '../../../utils/fx';
 import { toMinor, formatMoney } from '../../../utils/money';
 import { splitEqually, splitByShares } from '../../../utils/settle';
+import { parseExpenseInput } from '../../../utils/expense-input';
 
 /**
  * 新增支出。
@@ -11,65 +12,21 @@ import { splitEqually, splitByShares } from '../../../utils/settle';
  *   { mode:'shares', shares:{ m1:2, m2:1 } }          按份數或百分比
  *   { mode:'exact',  amounts:{ m1:3857, m2:2417 } }   指定金額(伊藤久右衛門那種)
  */
-type Body = {
-  kind: 'shared' | 'personal';
-  description: string;
-  category?: string;
-  currency: string;
-  amount: number;
-  payment_method?: 'cash' | 'card';
-  spent_at: string;
-  note?: string;
-  fx_rate_override?: number;
-  /** 換匯加成(%)。不給就用 runtimeConfig 的預設(刷卡手續費 / 現金價差)。 */
-  fx_markup_pct?: number;
-  payers: Array<{ member_id: string; amount?: number }>;
-  split:
-    | { mode: 'equal'; members: string[] }
-    | { mode: 'shares'; shares: Record<string, number> }
-    | { mode: 'exact'; amounts: Record<string, number> };
-};
-
 export default defineEventHandler(async (event) => {
   const dbh = db(event);
   const trip = await requireTrip(event, dbh);
-  const b = await readBody<Body>(event);
+  const body = await readBody(event);
   const cfg = useRuntimeConfig(event);
 
-  if (!b?.description || !b?.currency || !b?.amount) {
-    throw createError({ statusCode: 400, statusMessage: 'description / currency / amount required' });
-  }
-  if (!b.payers?.length) {
-    // 沒有付款人就無法結算 —— 這正是原 Excel 卡住的地方,所以這裡直接擋掉。
-    throw createError({ statusCode: 400, statusMessage: '至少要有一個付款人' });
-  }
-  // 少了 split 以前會直接 dereference b.split.mode → 英文的 500 Server Error。
-  // 使用者看到「Server Error」只會以為系統壞了,而不是自己少送一個欄位。
-  if (!b.split?.mode) {
-    throw createError({ statusCode: 400, statusMessage: '缺少分攤方式(split)' });
-  }
-
-  const amountMinor = toMinor(b.amount, b.currency);
-  const spentDate = (b.spent_at || new Date().toISOString()).slice(0, 10);
+  const b = await parseExpenseInput(dbh, body, trip.base_currency);
+  const { amountMinor, method } = b;
+  const spentDate = b.spentAt.slice(0, 10);
 
   // 匯率取「消費當日」而非「今天」,並在寫入時 snapshot 下來。
-  const fx = await rateOn(dbh, trip.base_currency, b.currency, spentDate);
-  const method = b.payment_method ?? 'cash';
-  // 本位幣不需要換匯,任何加成都沒有意義 —— 使用者就算送了值也一律歸零。
-  // 外幣則:有給就用給的(刷卡手續費各家不同,使用者最清楚自己那張卡),
-  // 沒給才退回 runtimeConfig 的預設值。
-  const defaultMarkup = Number(method === 'card' ? cfg.cardFeePct : cfg.cashSpreadPct);
-  let markup: number;
-  if (b.currency === trip.base_currency) {
-    markup = 0;
-  } else if (b.fx_markup_pct == null) {
-    markup = defaultMarkup;
-  } else {
-    markup = Number(b.fx_markup_pct);
-    if (!Number.isFinite(markup) || markup < 0 || markup > 100) {
-      throw createError({ statusCode: 400, statusMessage: 'fx_markup_pct 必須是 0 到 100 之間的數字' });
-    }
-  }
+  const fx = await rateOn(dbh, trip.base_currency, b.currency, spentDate, cfg.fxBase as string);
+  // 外幣:有給就用給的(刷卡手續費各家不同,使用者最清楚自己那張卡),
+  // 沒給才退回 runtimeConfig 的預設值。本位幣在 parseExpenseInput 裡已經歸零。
+  const markup = b.markup ?? Number(method === 'card' ? cfg.cardFeePct : cfg.cashSpreadPct);
 
   // 分攤先算成明確金額,並驗證守恆 —— 不守恆就退回,不要寫進 DB。
   let shares: Map<string, number>;
@@ -181,9 +138,9 @@ export default defineEventHandler(async (event) => {
          payment_method, fx_rate, fx_rate_date, fx_rate_source, fx_rate_override, fx_markup_pct, spent_at, note)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
-      id, trip.id, b.kind, b.description, b.category ?? null, b.currency, amountMinor,
+      id, trip.id, b.kind, b.description, b.category, b.currency, amountMinor,
       method, fx?.rate ?? null, fx?.date ?? null, fx?.source ?? null,
-      b.fx_rate_override ?? null, markup, b.spent_at, b.note ?? null,
+      b.fxRateOverride, markup, b.spentAt, b.note,
     ),
     ...(payerIsFullAmount
       ? [dbh.prepare(`INSERT INTO expense_payers (expense_id, member_id, amount_minor) VALUES (?,?,?)`)

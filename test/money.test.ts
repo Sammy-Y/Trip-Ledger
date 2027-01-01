@@ -1,4 +1,5 @@
 import { toMinor, fromMinor, formatMinor, formatMoney, exchangeRate, exchangeCostMinor, formatRate, EXPONENT, CURRENCY_SYMBOL, CURRENCY_LABEL } from '../shared/money.ts';
+import { convertToBase } from '../server/utils/money.ts';
 import { group, check, eq, summary } from './_harness.ts';
 
 group('[exponent] JPY 沒有輔幣，TWD 用分');
@@ -111,5 +112,14 @@ eq('0.20666… → 0.2067', formatRate(0.20666666666666667), '0.2067');
 eq('反方向 4.81234 → 4.812', formatRate(4.81234), '4.812');
 eq('小數很多的幣別 0.023414 → 0.02341', formatRate(0.023414), '0.02341');
 eq('null 顯示破折號而不是 NaN', formatRate(null), '—');
+
+group('[convertToBase] 手填匯率就是最終匯率,不再套加成');
+{
+  const jpy = { amountMinor: 30000, currency: 'JPY', baseCurrency: 'TWD', fxRate: 0.21, markupPct: 1.5 };
+  eq('沒有 override → 中價加成', convertToBase(jpy), 639450);
+  eq('有 override → 照帳單,不加成', convertToBase({ ...jpy, fxRateOverride: 0.2143 }), 642900);
+  eq('沒有中價但有 override', convertToBase({ ...jpy, fxRate: null, fxRateOverride: 0.2143 }), 642900);
+  eq('override null → 恢復加成', convertToBase({ ...jpy, fxRateOverride: null }), 639450);
+}
 
 process.exit(summary() > 0 ? 1 : 0);

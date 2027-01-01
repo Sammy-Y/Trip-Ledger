@@ -32,7 +32,9 @@ export default defineEventHandler(async (event) => {
     /** 順便建立公費(common pot)。給名字就建,例如 '公費'。 */
     pot?: string;
   }>(event);
-  if (!b?.name) throw createError({ statusCode: 400, statusMessage: 'name required' });
+  const bad = (statusMessage: string) => createError({ statusCode: 400, statusMessage });
+  const name = typeof b?.name === 'string' ? b.name.trim() : '';
+  if (!name) throw bad('name required');
 
   const dbh = db(event);
 
@@ -48,15 +50,32 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  // 這些不先擋的話,會撞 UNIQUE / 外鍵讓整個 batch 失敗,使用者只看到 500。
+  const rawMembers: unknown = b.members ?? [];
+  if (!Array.isArray(rawMembers) || !rawMembers.every((m) => typeof m === 'string')) {
+    throw bad('members 必須是名字的陣列');
+  }
+  if (b.pot != null && typeof b.pot !== 'string') throw bad('pot 必須是字串');
+  const members = (rawMembers as string[]).map((m) => m.trim()).filter(Boolean);
+  const potName = b.pot?.trim();
+
+  const names = potName ? [...members, potName] : members;
+  const dup = names.find((m, i) => names.indexOf(m) !== i);
+  if (dup) throw bad(`已經有一個叫「${dup}」的成員了`);
+
+  const baseCurrency: unknown = b.base_currency ?? 'TWD';
+  const known = typeof baseCurrency === 'string'
+    && await dbh.prepare(`SELECT code FROM currencies WHERE code = ?`).bind(baseCurrency).first();
+  if (!known) throw bad(`不支援的幣別 ${String(baseCurrency)}`);
+
   const id = uid();
   const token = shareToken();
-  const potName = b.pot?.trim();
 
   const stmts = [
     dbh.prepare(`INSERT INTO trips (id, name, base_currency, share_token) VALUES (?,?,?,?)`)
-      .bind(id, b.name, b.base_currency ?? 'TWD', token),
-    ...(b.members ?? []).map((name) =>
-      dbh.prepare(`INSERT INTO members (id, trip_id, name, is_pot) VALUES (?,?,?,0)`).bind(uid(), id, name)),
+      .bind(id, name, baseCurrency as string, token),
+    ...members.map((m) =>
+      dbh.prepare(`INSERT INTO members (id, trip_id, name, is_pot) VALUES (?,?,?,0)`).bind(uid(), id, m)),
     ...(potName
       ? [dbh.prepare(`INSERT INTO members (id, trip_id, name, is_pot) VALUES (?,?,?,1)`)
           .bind(uid(), id, potName)]

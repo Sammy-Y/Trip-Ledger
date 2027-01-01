@@ -626,4 +626,42 @@ group('[防護] 指紋不能過度敏感 —— 不動錢的編輯不該擋掉�
   eq('全部結清(淨額歸零)', await netAbsSum(T), 0);
 }
 
+group('[競態] 刪除成員 vs 同時記一筆分給他的支出');
+
+// 成員刪除對 expense_payers / expense_shares 是 CASCADE。「先查有沒有帳、再 DELETE」
+// 的空窗裡如果插進一筆支出,那筆的付款/分攤列會跟著無聲消失 ——
+// 支出金額還在、合計對不上,之後每一次結算都會被擋住。
+{
+  const ROUNDS = 40;
+  let bothWon = 0;        // 刪除成功、支出也寫入成功 = 列被 CASCADE 掉了
+  let unbalanced = 0;     // 付款或分攤合計 ≠ 支出金額
+  const deleteStatus: Record<number, number> = {};
+
+  for (let k = 0; k < ROUNDS; k++) {
+    const { T, id } = await newTrip(false, ['A', 'B', 'C']);
+    // 支出的寫入端要先查匯率、查成員才寫,所以讓刪除晚一點出發,
+    // 掃過不同的時間差才打得中中間那段空窗。
+    const [added, removed] = await Promise.all([
+      post(`/api/trips/${T}/expenses`, {
+        kind: 'shared', description: '晚餐', currency: 'TWD', amount: 3000, spent_at: '2026-03-08',
+        payers: [{ member_id: id.C }],
+        split: { mode: 'equal', members: [id.A, id.B, id.C] },
+      }),
+      sleep(k % 20).then(() => del(`/api/trips/${T}/members/${id.C}`)),
+    ]);
+    deleteStatus[removed.status] = (deleteStatus[removed.status] ?? 0) + 1;
+    if (added.status === 201 && removed.status === 200) bothWon++;
+
+    for (const e of (await get(`/api/trips/${T}/expenses`)).json as unknown as J[]) {
+      const sum = (rows: J[]) => rows.reduce((s, r) => s + r.amount_minor, 0);
+      if (sum(e.payers) !== e.amount_minor || sum(e.shares) !== e.amount_minor) unbalanced++;
+    }
+  }
+
+  eq('沒有任何一次「刪除成功」又「支出寫入成功」', bothWon, 0);
+  eq('沒有留下付款/分攤合計對不上的支出', unbalanced, 0);
+  check('刪除只會回 200 或 409,不會是 500',
+    Object.keys(deleteStatus).every((s) => s === '200' || s === '409'), JSON.stringify(deleteStatus));
+}
+
 process.exit(summary() > 0 ? 1 : 0);

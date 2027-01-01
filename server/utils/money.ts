@@ -19,7 +19,7 @@ export function convertToBase(args: {
   currency: string;
   baseCurrency: string;
   fxRate: number | null;          // 1 unit currency = fxRate units base(中價)
-  fxRateOverride?: number | null;  // 使用者手填(例如照帳單回填),優先採用
+  fxRateOverride?: number | null;  // 使用者手填(例如照帳單回填),優先採用,且不再套加成
   markupPct?: number;              // 加成:現金價差或刷卡手續費
 }): number | null {
   const { amountMinor, currency, baseCurrency, fxRate, fxRateOverride, markupPct = 0 } = args;
@@ -31,6 +31,8 @@ export function convertToBase(args: {
   const eFrom = EXPONENT[currency] ?? 2;
   const eTo = EXPONENT[baseCurrency] ?? 2;
   const major = amountMinor / 10 ** eFrom;
-  const effective = rate * (1 + markupPct / 100);
+  // 手填的匯率就是最終匯率:帳單上的數字已經含手續費,再加成會重複計算。
+  // markupPct 照樣存著,清掉 override 之後加成才恢復得了。
+  const effective = fxRateOverride != null ? rate : rate * (1 + markupPct / 100);
   return Math.round(major * effective * 10 ** eTo);
 }

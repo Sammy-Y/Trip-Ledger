@@ -636,4 +636,34 @@ group('[7] 權限:換匯紀錄跟著旅程的存取控制走');
   eq('兩筆都在', (await listExchanges(c.T)).rows.length, 2);
 }
 
+// ═══════════════════════════════════════════════════════════════
+group('[8] 有換匯紀錄的成員:刪不掉、也不能改成公費(409,不是 500)');
+// ═══════════════════════════════════════════════════════════════
+//
+// fx_exchanges.member_id 是沒有 ON DELETE 動作的外鍵 —— 漏查它的話,
+// 刪除會直接撞 FOREIGN KEY constraint 變成 500,使用者完全不知道要先刪什麼。
+{
+  const c = await mkTrip('F8 刪成員', ['民', '小明']);
+  const made = await exchange(c.T, {
+    member_id: c.id['小明'], amount_minor: 5000, cost_minor: 105000,
+  });
+  eq('小明只有一筆換匯 → 201', made.status, 201);
+
+  const removed = await del(`/api/trips/${c.T}/members/${c.id['小明']}`);
+  eq('刪除 → 409', removed.status, 409);
+  const why = String(removed.json.statusMessage ?? '');
+  check('訊息說得出是換匯擋住的', why.includes('換匯 1 筆'), why);
+  check('「請先刪掉…」有涵蓋換匯紀錄', /請先刪掉[^。]*換匯紀錄/.test(why), why);
+
+  const toPot = await patch(`/api/trips/${c.T}/members/${c.id['小明']}`, { is_pot: true });
+  eq('改成公費 → 409', toPot.status, 409);
+  check('訊息同樣提到換匯', String(toPot.json.statusMessage ?? '').includes('換匯 1 筆'),
+    String(toPot.json.statusMessage));
+
+  await del(`/api/trips/${c.T}/fx/exchanges/${made.json.id}`);
+  eq('刪掉換匯紀錄之後就刪得掉 → 200',
+    (await del(`/api/trips/${c.T}/members/${c.id['小明']}`)).status, 200);
+  eq('再刪一次 → 404', (await del(`/api/trips/${c.T}/members/${c.id['小明']}`)).status, 404);
+}
+
 process.exit(summary() > 0 ? 1 : 0);

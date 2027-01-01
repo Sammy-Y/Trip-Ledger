@@ -249,4 +249,36 @@ const rlist = await get(`/api/trips/${T}/reservations`);
 eq('列出預約 → 200', rlist.status, 200);
 check('至少一筆預約', (rlist.json as any)?.length >= 1, JSON.stringify(rlist.json).slice(0, 150));
 
+group('[驗證] 欄位型別與值 —— 一律 400 + 中文訊息,不能 500');
+{
+  const good = {
+    kind: 'shared', description: '驗證', currency: 'JPY', amount: 1000, spent_at: '2026-03-08',
+    payers: [{ member_id: id['民'] }], split: { mode: 'equal', members: [id['民'], id['喧']] },
+  };
+  const count = async () => ((await get(`/api/trips/${T}/expenses`)).json as any).length;
+  const before = await count();
+  for (const [name, bad] of [
+    ['kind 亂填', { kind: 'weird' }], ['payment_method 亂填', { payment_method: 'x' }],
+    ['幣別不存在', { currency: 'ZZZ' }], ['amount 換算後為 0', { amount: 0.4 }],
+    ['spent_at 缺少', { spent_at: undefined }], ['spent_at 2/30', { spent_at: '2026-02-30' }],
+    ['override 0', { fx_rate_override: 0 }],
+    ['payers 重複', { payers: [{ member_id: id['民'], amount: 500 }, { member_id: id['民'], amount: 500 }] }],
+    ['個人花費兩位付款人', { kind: 'personal', payers: [{ member_id: id['民'], amount: 600 }, { member_id: id['喧'], amount: 400 }] }],
+    ['split 缺 members', { split: { mode: 'equal' } }],
+    ['份數為負', { split: { mode: 'shares', shares: { [id['民']]: 3, [id['喧']]: -1 } } }],
+    ['exact 正負混合', { split: { mode: 'exact', amounts: { [id['民']]: 1500, [id['喧']]: -500 } } }],
+  ] as Array<[string, J]>) {
+    const r = await post(`/api/trips/${T}/expenses`, { ...good, ...bad });
+    eq(`${name} → 400`, r.status, 400);
+    check(`${name}:中文訊息`, /[一-鿿]/.test(r.json?.statusMessage ?? r.json?.message ?? ''),
+      JSON.stringify(r.json).slice(0, 120));
+  }
+  eq('全部被擋,一筆都沒寫進去', await count(), before);
+
+  const refund = await post(`/api/trips/${T}/expenses`, { ...good, description: '藥妝代購扣繳', amount: -2062 });
+  eq('負數支出仍可建立 → 201', refund.status, 201);
+  const row = ((await get(`/api/trips/${T}/expenses`)).json as any).find((e: any) => e.id === refund.json.id);
+  eq('負數照原樣存', row?.amount_minor, -2062);
+}
+
 process.exit(summary() > 0 ? 1 : 0);

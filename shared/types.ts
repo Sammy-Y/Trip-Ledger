@@ -239,3 +239,12 @@ export interface Reservation {
   reminded_at: string | null; status: ReservationStatus;
   note: string | null;
 }
+
+/** POST /api/push/notices 回給 Service Worker 的一則提醒。 */
+export interface PushNotice {
+  reservation_id: string;
+  trip_id: string;
+  name: string;
+  note: string | null;
+  opens_at_utc: string;
+}

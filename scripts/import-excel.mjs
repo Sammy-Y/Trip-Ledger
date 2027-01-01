@@ -57,7 +57,9 @@
  *   'wrap'  跨全程的彙總列(門票合計、伴手禮總計…)和回程高鐵 → 跟「最後一批」走
  *
  * 判斷方式:'pre' 只在匯入窗口含旅程第一天時才匯,'wrap' 只在含最後一天時才匯。
- * 這樣兩批之間不會重複、也不會漏。個人花費原檔全部沒有日期,一律當 'wrap'。
+ * 這樣兩批之間不會重複、也不會漏(規則在 import-window.mjs)。
+ * 個人花費原檔全部沒有日期,一律當 'wrap'。
+ * 腳本**不會**偵測重複 —— 匯過的範圍再匯一次,帳就多一份。
  *
  * 例:
  *   # 第一批:行前 + 3/8、3/9
@@ -68,8 +70,14 @@
  * 用法:
  *   IMPORT_EMAIL=you@example.com IMPORT_PASSWORD=... node scripts/import-excel.mjs [baseUrl]
  *
+ * 目標站台有設 NUXT_TASK_SECRET 的話,要用 TASK_SECRET 環境變數帶同一個值
+ * (匯入前會呼叫 /api/admin/sync-rates);線上沒設密鑰的站台會回 503。
+ *   TASK_SECRET=... IMPORT_EMAIL=... IMPORT_PASSWORD=... node scripts/import-excel.mjs https://...
+ *
  * 不給帳密也還是跑得完(方便純測試),但會印一行警告。
  */
+import { importWindow } from './import-window.mjs';
+
 const argv = process.argv.slice(2);
 const flag = (name) => {
   const hit = argv.find((a) => a.startsWith(`--${name}=`));
@@ -78,6 +86,7 @@ const flag = (name) => {
 const BASE = argv.find((a) => !a.startsWith('--')) || 'http://localhost:3000';
 const EMAIL = process.env.IMPORT_EMAIL || '';
 const PASSWORD = process.env.IMPORT_PASSWORD || '';
+const TASK_SECRET = process.env.TASK_SECRET || '';
 const FROM = flag('from');
 const UNTIL = flag('until');
 const INTO_TRIP = flag('trip');
@@ -187,23 +196,9 @@ const TRIP_START = '2026-03-08';
 const TRIP_END = '2026-03-13';
 const POT_NAME = '公費';
 
-/**
- * 這次的匯入窗口含不含旅程的頭 / 尾。
- * 'pre'(行前付的)跟頭走,'wrap'(跨全程彙總、回程)跟尾走 ——
- * 分兩批匯的時候,這兩組各只會落在其中一批裡,不會重複也不會漏。
- */
-const WINDOW_HAS_START = !FROM || FROM <= TRIP_START;
-const WINDOW_HAS_END = !UNTIL || UNTIL >= TRIP_END;
+const WINDOW = importWindow({ from: FROM, until: UNTIL, tripStart: TRIP_START, tripEnd: TRIP_END });
+const { hasStart: WINDOW_HAS_START, hasEnd: WINDOW_HAS_END, includes: inWindow } = WINDOW;
 
-/** 這一列這次要不要匯。date 為 null 的列改看 stage。 */
-function inWindow(date, stage) {
-  if (date) {
-    if (FROM && date < FROM) return false;
-    if (UNTIL && date > UNTIL) return false;
-    return true;
-  }
-  return stage === 'wrap' ? WINDOW_HAS_END : WINDOW_HAS_START;
-}
 // 人員留空的那些筆要寫進備註的說明。不再是 ⚠ ——
 // 「這筆從公費付」是一個已確認的事實,不是匯入時的權宜之計。
 const POT_NOTE = `由${POT_NAME}支付:原 Excel 的「人員」欄留空,而留空就代表這筆是從${POT_NAME}出的錢。`;
@@ -214,8 +209,8 @@ const POT_NOTE = `由${POT_NAME}支付:原 Excel 的「人員」欄留空,而留
  */
 const cookies = new Map();
 
-async function req(method, path, body) {
-  const headers = body ? { 'content-type': 'application/json' } : {};
+async function req(method, path, body, extra = {}) {
+  const headers = { ...(body ? { 'content-type': 'application/json' } : {}), ...extra };
   if (cookies.size) headers.cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join('; ');
   const r = await fetch(BASE + path, {
     method,
@@ -250,7 +245,8 @@ if (EMAIL && PASSWORD) {
 }
 
 // 匯率必須先有,否則每筆的 fx_rate 都會是 null
-await req('POST', '/api/admin/sync-rates');
+await req('POST', '/api/admin/sync-rates', undefined,
+  TASK_SECRET ? { 'x-task-secret': TASK_SECRET } : {});
 
 // --trip 是「第二批匯進同一趟」用的:不要再建一趟新的,也不要重建成員
 // (成員重複會被 UNIQUE 擋掉,而且 member_id 換了舊支出就對不上)。
@@ -368,14 +364,17 @@ console.log(`支出: ${ok} 成功 / ${fail} 失敗`
   + `   預訂: ${resOk}/${WINDOW_HAS_START ? RESERVATIONS.length : 0}`);
 // 分批匯的時候要明講「還有東西沒進來」—— 否則使用者看到支出筆數對不上原檔
 // 會以為匯入壞了,而那正是最該讓他一眼看懂的事。
-if (skipped) {
-  console.log(`ℹ 這批只匯了窗口 ${WINDOW_LABEL} 的部分,還有 ${skipped} 筆要用另一批匯:`);
-  // --from 要指到「這次窗口結束的隔天」,不然那天會被匯第二次。
-  const nextDay = UNTIL
-    ? new Date(Date.parse(`${UNTIL}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
-    : null;
-  console.log(`    node scripts/import-excel.mjs --trip=${trip.id}`
-    + (nextDay ? ` --from=${nextDay}` : ''));
+if (skipped && WINDOW.rest.length) {
+  console.log(`ℹ 這批只匯了窗口 ${WINDOW_LABEL} 的部分,還有 ${skipped} 筆不在裡面。`);
+  // 帶 --trip 代表前面匯過了,而腳本不知道匯過哪些 —— 照抄指令可能重複匯入。
+  console.log(INTO_TRIP
+    ? '  下面是這次窗口以外的範圍;**之前已經匯過的不要再跑**:'
+    : '  其餘部分用下面的指令匯(每條跑一次):');
+  const target = BASE === 'http://localhost:3000' ? '' : ` ${BASE}`;
+  for (const w of WINDOW.rest) {
+    console.log(`    node scripts/import-excel.mjs${target} --trip=${trip.id}`
+      + (w.from ? ` --from=${w.from}` : '') + (w.until ? ` --until=${w.until}` : ''));
+  }
 }
 // 這個數字要一直印出來:它是原 Excel 算不出「誰欠誰」的原因,
 // 也是解釋「為什麼公費付了這麼多筆」的唯一線索。

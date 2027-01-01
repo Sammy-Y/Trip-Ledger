@@ -236,14 +236,27 @@ CREATE TABLE IF NOT EXISTS reservations (
 );
 CREATE INDEX IF NOT EXISTS idx_res_due ON reservations(status, opens_at_utc, reminded_at);
 
--- Web Push 訂閱(每個裝置一筆)。
+-- Web Push 訂閱。一個裝置(endpoint)在它訂閱的每一趟旅程各一筆:
+-- 瀏覽器一個 service worker 只有一個 endpoint,所以唯一性是 (trip_id, endpoint)。
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id         TEXT PRIMARY KEY,
   trip_id    TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
-  endpoint   TEXT NOT NULL UNIQUE,
+  endpoint   TEXT NOT NULL,
   p256dh     TEXT NOT NULL,
   auth       TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (trip_id, endpoint)
+);
+
+-- 「哪一台裝置該收到哪一筆預約的提醒」。推播不帶內容,裝置收到後憑 endpoint 來這裡取;
+-- delivered_at 讓重試只針對沒送到的裝置,shown_at 讓同一則不會一直重複顯示。
+CREATE TABLE IF NOT EXISTS push_notices (
+  subscription_id TEXT NOT NULL REFERENCES push_subscriptions(id) ON DELETE CASCADE,
+  reservation_id  TEXT NOT NULL REFERENCES reservations(id) ON DELETE CASCADE,
+  created_at      TEXT NOT NULL,
+  delivered_at    TEXT,
+  shown_at        TEXT,
+  PRIMARY KEY (subscription_id, reservation_id)
 );
 
 -- ─────────────────────────────────────────────────────────────

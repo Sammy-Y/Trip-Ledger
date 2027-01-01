@@ -288,6 +288,127 @@ await bob.post('/api/auth/login', { email: bobEmail, password: 'bobs-long-passwo
 eq('登入後列表又有了',
   (await bob.get('/api/trips')).json.some((t: J) => t.id === orphanId), true);
 
+// ── 登入的旅伴要記在帳號上 ────────────────────────────────
+
+group('[旅伴] 登入的人用連結進來過 → 換裝置、重新登入都還在');
+const erinEmail = `erin${stamp}@example.com`;
+const erinPw = 'erins-long-password';
+const erin = new Client();
+await erin.post('/api/auth/register', { email: erinEmail, password: erinPw });
+const pal = await alice.post('/api/trips', { name: `旅伴 ${stamp}`, members: ['甲', '乙'] });
+const palId: string = pal.json.id;
+const palToken: string = pal.json.share_token;
+eq('光知道 id 仍然是 404', (await erin.get(`/api/trips/${palId}`)).status, 404);
+eq('用連結進來 → 200', (await erin.get(`/api/trips/${palToken}`)).status, 200);
+await erin.post('/api/auth/logout');
+eq('登出後看不到', (await erin.get(`/api/trips/${palId}`)).status, 404);
+
+const erinPhone = new Client();               // 另一台裝置,沒有任何舊 cookie
+await erinPhone.post('/api/auth/login', { email: erinEmail, password: erinPw });
+const palRow = (await erinPhone.get('/api/trips')).json.find((t: J) => t.id === palId);
+eq('列表裡還有,role = editor', palRow?.role, 'editor');
+eq('列表不給 editor share_token', palRow?.share_token, null);
+eq('有 owner 的旅程不是無主', palRow?.orphan, false);
+const palDetail = await erinPhone.get(`/api/trips/${palId}`);
+eq('用 id 進得去,仍是 editor', palDetail.json.role, 'editor');
+eq('詳情也不給 share_token', palDetail.json.share_token, null);
+eq('editor 刪不掉 → 403', (await erinPhone.del(`/api/trips/${palId}`)).status, 403);
+eq('editor 不能認領有主的旅程 → 409', (await erinPhone.post(`/api/trips/${palId}/claim`)).status, 409);
+
+eq('owner 自己點分享連結不會被降級', (await alice.get(`/api/trips/${palToken}`)).json.role, 'owner');
+await alice.post('/api/auth/logout');
+await alice.post('/api/auth/login', { email: aliceEmail, password: alicePw });
+eq('重新登入後 alice 還是 owner', (await alice.get(`/api/trips/${palId}`)).json.role, 'owner');
+
+group('[旅伴] 先用訪客身分進來、之後才註冊 → 一樣記在帳號上');
+const frankEmail = `frank${stamp}@example.com`;
+const frankPw = 'franks-long-password';
+const frank = new Client();
+await frank.get(`/api/trips/${palToken}`);
+await frank.post('/api/auth/register', { email: frankEmail, password: frankPw });
+frank.forget();
+await frank.post('/api/auth/login', { email: frankEmail, password: frankPw });
+eq('註冊前解鎖的旅程還在', (await frank.get(`/api/trips/${palId}`)).json.role, 'editor');
+
+group('[旅伴] 沒登出就改登另一個帳號 → 前一個帳號的旅程不能跟過去');
+const ginaEmail = `gina${stamp}@example.com`;
+const hankEmail = `hank${stamp}@example.com`;
+const sharedPw = 'shared-long-password';
+const hankPhone = new Client();
+await hankPhone.post('/api/auth/register', { email: hankEmail, password: sharedPw });
+const browser = new Client();                 // 兩個人共用的瀏覽器
+await browser.post('/api/auth/register', { email: ginaEmail, password: sharedPw });
+await browser.get(`/api/trips/${palToken}`);
+await browser.post('/api/auth/login', { email: ginaEmail, password: sharedPw });
+eq('同一個帳號重新登入,旅程還在', (await browser.get(`/api/trips/${palId}`)).status, 200);
+await browser.post('/api/auth/login', { email: hankEmail, password: sharedPw });
+eq('換成別的帳號 → 404', (await browser.get(`/api/trips/${palId}`)).status, 404);
+eq('列表裡也沒有',
+  (await browser.get('/api/trips')).json.some((t: J) => t.id === palId), false);
+await hankPhone.post('/api/auth/login', { email: hankEmail, password: sharedPw });
+eq('換裝置登入也沒有被記到帳號上', (await hankPhone.get(`/api/trips/${palId}`)).status, 404);
+const ginaPhone = new Client();
+await ginaPhone.post('/api/auth/login', { email: ginaEmail, password: sharedPw });
+eq('原帳號自己的紀錄不受影響', (await ginaPhone.get(`/api/trips/${palId}`)).json.role, 'editor');
+
+group('[認領] 旅伴(editor)不算擁有者:旅程仍是無主,他可以升級成 owner');
+await orphanize(palId);
+await erinPhone.get(`/api/trips/${palToken}`);   // 重新留下 editor 紀錄
+await frank.get(`/api/trips/${palToken}`);
+eq('只有 editor → 詳情是無主', (await erinPhone.get(`/api/trips/${palId}`)).json.orphan, true);
+eq('列表也是無主',
+  (await erinPhone.get('/api/trips')).json.find((t: J) => t.id === palId)?.orphan, true);
+const race = await Promise.all([
+  erinPhone.post(`/api/trips/${palId}/claim`),
+  frank.post(`/api/trips/${palId}/claim`),
+]);
+eq('兩人同時認領,只有一個成功', race.map((r) => r.status).sort(), [201, 409]);
+const winner = race[0]!.status === 201 ? erinPhone : frank;
+const loser = winner === erinPhone ? frank : erinPhone;
+eq('贏的人是 owner', (await winner.get(`/api/trips/${palId}`)).json.role, 'owner');
+eq('輸的人還是 editor', (await loser.get(`/api/trips/${palId}`)).json.role, 'editor');
+eq('認領後不再無主', (await loser.get(`/api/trips/${palId}`)).json.orphan, false);
+await winner.del(`/api/trips/${palId}`);
+
+// ── 建立旅程的輸入驗證 ────────────────────────────────────
+
+group('[建立] 壞輸入回 400 與看得懂的訊息,不是 500');
+const create = (b: J) => alice.post('/api/trips', { name: `驗證 ${stamp}`, ...b });
+for (const [label, body] of [
+  ['成員重名', { members: ['小明', '小明'] }],
+  ['去掉前後空白後重名', { members: ['小明', ' 小明 '] }],
+  ['公費名稱與成員相同', { members: ['小明'], pot: '小明' }],
+] as Array<[string, J]>) {
+  const r = await create(body);
+  eq(`${label} → 400`, r.status, 400);
+  eq(`${label} 的訊息`, r.json.statusMessage, '已經有一個叫「小明」的成員了');
+}
+for (const [label, body] of [
+  ['name 只有空白', { name: '   ' }],
+  ['name 不是字串', { name: 123 }],
+  ['members 不是陣列', { members: '小明' }],
+  ['members 裡有非字串', { members: ['小明', 5] }],
+  ['pot 不是字串', { pot: 7 }],
+  ['不存在的幣別', { base_currency: 'XYZ' }],
+  ['base_currency 不是字串', { base_currency: ['TWD'] }],
+] as Array<[string, J]>) {
+  eq(`${label} → 400`, (await create(body)).status, 400);
+}
+const blanks = await create({ members: [' 甲 ', '', '   ', '乙'] });
+eq('空白成員丟掉 → 201', blanks.status, 201);
+eq('名字有 trim',
+  (await alice.get(`/api/trips/${blanks.json.id}`)).json.members.map((m: J) => m.name).sort(),
+  ['甲', '乙'].sort());
+await alice.del(`/api/trips/${blanks.json.id}`);
+
+// dev server 沒設密鑰:本機開發要放行(線上沒設會是 503,見 maintenance.test.ts)
+group('[維運] 本機開發的管理端點不用密鑰');
+const synced = await anon.post('/api/admin/sync-rates');
+eq('sync-rates → 200', synced.status, 200);
+eq('回應帶 purged_sessions', typeof synced.json.purged_sessions, 'number');
+eq('run-reminders 不是 401/503',
+  [401, 503].includes((await anon.post('/api/admin/run-reminders')).status), false);
+
 // 收尾:把測試建立的旅程刪掉
 await bob.del(`/api/trips/${orphanId}`);
 await alice.del(`/api/trips/${sharedId}`);
