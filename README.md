@@ -962,8 +962,8 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | `sql-safety.test.ts` | 2 | **掃描原始碼**,把 SQL 插值 / 串接 / 動態子句本身當失敗 |
 | `schema-types.test.ts` | 26 | `schema.sql` ↔ `shared/types.ts` 欄位一致 |
 | `cron-config.test.ts` | 8 | `nuxt.config.ts` ↔ `wrangler.jsonc` 的 cron 同步 |
-| `vue-compile.test.mjs` | 30 | 所有 SFC 實際編譯 |
-| `app-lib.test.ts` | — | `app/lib` 的純函式:裝置時區的日期、佔位說明、剩下的平分、結算確認框的快照比對 |
+| `vue-compile.test.mjs` | 118 | 所有 SFC 實際編譯 |
+| `app-lib.test.ts` | 47 | `app/lib` 的純函式:裝置時區的日期、佔位說明、剩下的平分、結算確認框的快照比對 |
 | `settle.fuzz.ts` | 20000 | 隨機案例:全部歸零、不漏帳、轉帳 ≤ n−1 筆 |
 | `api.test.ts` | 83 | 真實 HTTP + 真實 D1:驗證、結算、還款、刪除 |
 | `api.settlements.test.ts` | — | **取消已還款**:取消後欠款回得來、回合寫的轉帳與公費金流碰不到、別趟旅程與沒有權限的人一律 404 |
