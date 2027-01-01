@@ -29,10 +29,21 @@ import { toMinor } from '~~/shared/money';
  */
 const route = useRoute();
 const tripId = computed(() => String(route.params.trip ?? ''));
-const { trip, members, pot, fxDefaults, pending, error, refresh } = useTrip(tripId);
+const { trip, members, people, pot, fxDefaults, pending, error, refresh } = useTrip(tripId);
 const api = useApi();
 const toast = useToast();
 const { defaults, categoryChips, recentGroups, rememberExpense } = useEntryDefaults(() => trip.value?.id);
+const { meId } = useMe(() => trip.value?.id, people);
+
+/**
+ * 付款人預設:上次的付款人還在名單裡就照舊,否則用「我」。
+ * ExpenseForm 掛載當下就同步讀這包,所以用 computed 而不是事後回填。
+ */
+const formDefaults = computed(() => {
+  const d = defaults.value;
+  if (people.value.some((m) => m.id === d.payerId) || !meId.value) return d;
+  return { ...d, payerId: meId.value };
+});
 
 const submitting = ref(false);
 const errorMessage = ref<string | null>(null);
@@ -143,7 +154,7 @@ async function onSubmit(payload: Record<string, unknown>) {
       :members="members"
       :base-currency="trip?.base_currency ?? 'TWD'"
       :fx-defaults="fxDefaults"
-      :defaults="defaults"
+      :defaults="formDefaults"
       :categories="categoryChips"
       :recent-groups="groupChips"
       :pot-remaining="potRemaining"
