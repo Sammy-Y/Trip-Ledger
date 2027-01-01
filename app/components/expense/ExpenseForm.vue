@@ -41,8 +41,8 @@ const props = defineProps<{
   layout?: 'page' | 'sheet';
   /** 共同 / 個人切換要搬去哪裡(頁面標題列的 CSS 選擇器)。不給就放在表單最上面 */
   kindTarget?: string;
-  /** 我手上的現金(幣別 → 最小單位)。null / 沒有該幣別 = 不知道,摘要不顯示 */
-  myCash?: { memberId: string; left: Record<string, number> } | null;
+  /** 各人手上的現金(成員 id → 幣別 → 最小單位)。null / 沒有那一格 = 不知道,摘要不顯示 */
+  cashByMember?: Record<string, Record<string, number>> | null;
   members: Member[];
   baseCurrency: string;
   /** 換匯加成的預設值(%),來自 server 設定 */
@@ -103,16 +103,25 @@ const payers = ref<PayerDraft[]>([]);
 const split = ref<SplitDraft>({ mode: 'equal', members: [], shares: {}, amounts: {} });
 
 /**
- * 成員載入後給預設值:第一個「人」付錢、全員均分。
+ * 成員載入後給預設值:上次的付款人(沒有就留白)、全員均分。
  * 均分名單刻意排除公費 —— 公費是出錢的一方,不是受益人,
  * 把它勾進去會讓它替自己分攤一份,結算就錯了。
  */
 let defaultsApplied = false;
 
-/** 預設付款人:這台手機記得的那位;不在名單上(或是公費)就退回第一位 */
+/**
+ * 預設付款人:這台手機記得的上次那位。不在名單上(或是公費)就留白讓人自己點 ——
+ * 隨便帶一位,沒注意到就送出去的帳會記在別人頭上。整趟只有一個人時沒得選,直接帶他。
+ */
 function defaultPayerId(): string | undefined {
+  if (people.value.length === 1) return people.value[0]!.id;
   const remembered = props.initial ? null : props.defaults?.payerId;
-  return people.value.find((m) => m.id === remembered)?.id ?? people.value[0]?.id;
+  return people.value.find((m) => m.id === remembered)?.id;
+}
+
+function defaultPayers(): PayerDraft[] {
+  const id = defaultPayerId();
+  return id ? [{ member_id: id, amount: null }] : [];
 }
 
 watch(people, (ms) => {
@@ -124,7 +133,7 @@ watch(people, (ms) => {
     if (d?.paymentMethod) paymentMethod.value = d.paymentMethod;
   }
   defaultsApplied = true;
-  if (!payers.value.length) payers.value = [{ member_id: defaultPayerId()!, amount: null }];
+  if (!payers.value.length) payers.value = defaultPayers();
   if (!split.value.members.length) split.value = { ...split.value, members: ms.map((m) => m.id) };
 }, { immediate: true });
 
@@ -163,8 +172,7 @@ function releasePot(): void {
   if (!potId || !payers.value.some((p) => p.member_id === potId)) return;
   const ids = new Set(people.value.map((m) => m.id));
   const back = payersBeforePot.filter((p) => ids.has(p.member_id));
-  const fallback = defaultPayerId();
-  payers.value = back.length ? back : fallback ? [{ member_id: fallback, amount: null }] : [];
+  payers.value = back.length ? back : defaultPayers();
 }
 
 watch(fromPot, (on) => { if (!on) releasePot(); });
@@ -243,11 +251,12 @@ const splitSumMinor = computed(() => Object.values(splitPreview.value).reduce((a
 const splitDiffMinor = computed(() => amountMinor.value - splitSumMinor.value);
 
 // ── 送出前的驗證(和 server 的規則一致)──
+const payerMissing = computed(() => !payers.value.length || payers.value.some((p) => !p.member_id));
 const problems = computed(() => {
   const out: string[] = [];
   if (!amountMinor.value) out.push('請填寫金額');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(spentAt.value)) out.push('請選擇日期');
-  if (!payers.value.length || payers.value.some((p) => !p.member_id)) out.push('請選擇付款人');
+  if (payerMissing.value) out.push(kind.value === 'personal' ? '請選這筆是誰花的' : '請選誰付的錢');
   else {
     if (unfilledPayers.value.length) {
       const names = unfilledPayers.value
@@ -519,7 +528,7 @@ const kindOptions = computed(() => {
   }
   return [
     { value: 'shared' as const, label: '共同花費', description: '要分攤' },
-    { value: 'personal' as const, label: '個人花費', description: '只算我的' },
+    { value: 'personal' as const, label: '個人花費', description: '只算自己的' },
   ];
 });
 
@@ -598,13 +607,13 @@ const summaryLines = computed<SummaryLine[]>(() => {
   }
 
   const single = payers.value.length === 1 ? payers.value[0]!.member_id : null;
-  const cashLeft = props.myCash?.left[currency.value];
-  if (paymentMethod.value === 'cash' && single && single === props.myCash?.memberId && cashLeft != null) {
+  const cashLeft = single ? props.cashByMember?.[single]?.[currency.value] : undefined;
+  if (paymentMethod.value === 'cash' && single && cashLeft != null) {
     const after = cashLeft - amountMinor.value;
     out.push(after >= 0
-      ? { label: '記完我的現金還剩', value: money(after) }
+      ? { label: `記完${nameOf(single)}的現金還剩`, value: money(after) }
       // 負號和金額不能拆成兩行
-      : { label: '記完我的現金變成(可能有換匯或提款還沒記)', value: `-\u2060${money(-after)}`, tone: 'warn' });
+      : { label: `記完${nameOf(single)}的現金變成(可能有換匯或提款還沒記)`, value: `-\u2060${money(-after)}`, tone: 'warn' });
   }
   if (potAfter.value != null) {
     out.push(potAfter.value >= 0
@@ -614,16 +623,24 @@ const summaryLines = computed<SummaryLine[]>(() => {
   return out;
 });
 
-const potChipLabel = computed(() => {
-  const name = pot.value?.name ?? '公費';
-  if (potLeft.value == null) return name;
+const potChipNote = computed(() => {
+  if (potLeft.value == null) return '';
   return potLeft.value < 0
-    ? `${name}(超支 ${formatMoney(-potLeft.value, currency.value)})`
-    : `${name}(剩 ${formatMoney(potLeft.value, currency.value)})`;
+    ? `(超支 ${formatMoney(-potLeft.value, currency.value)})`
+    : `(剩 ${formatMoney(potLeft.value, currency.value)})`;
 });
 
 // ── 編輯:把既有支出預填回表單 ────────────────────────────────
-const submitText = computed(() => props.submitLabel || '記下這筆');
+/**
+ * 金額打好了卻還沒選人時,按鈕自己講缺什麼:手機的問題清單在第一屏外,
+ * 只看到一顆按不下去的鈕會以為壞了。
+ */
+const submitText = computed(() => {
+  if (!wide.value && amountMinor.value > 0 && payerMissing.value) {
+    return kind.value === 'personal' ? '先選是誰花的' : '先選誰付的錢';
+  }
+  return props.submitLabel || '記下這筆';
+});
 
 /**
  * 分攤模式的反推 —— 這是整個編輯功能唯一有失真的地方,所以講清楚。
@@ -784,7 +801,7 @@ function revealFocused(event: KeyboardEvent): void {
 
 <template>
   <form
-    :class="wide ? 'grid flex-1 grid-cols-2 items-stretch gap-5 xl:grid-cols-3' : 'flex flex-col gap-3'"
+    :class="wide ? 'grid flex-1 grid-cols-2 items-stretch gap-5 xl:grid-cols-3' : 'flex flex-col gap-2.5 md:gap-3'"
     @submit.prevent="onSubmit" @keyup.tab="revealFocused" @invalid.capture="revealInvalid"
   >
     <!-- 窄版與寬版放在不同位置的區塊,先定義一次 -->
@@ -927,7 +944,8 @@ function revealFocused(event: KeyboardEvent): void {
     <!-- ── 左欄:這一筆是什麼 ── -->
     <div :class="wide ? 'flex min-w-0 flex-col gap-5' : 'contents'">
       <!-- 金額:櫃檯前最確定的一個數字,放最前面、字最大 -->
-      <UiPanel>
+      <!-- 手機版這兩張卡的上下留白收一點,分攤那一列才露得出來 -->
+      <UiPanel class="max-md:gap-2.5! max-md:py-3!">
         <div class="flex items-center justify-between gap-3">
           <ScLabel :for="amountId" class="leading-5 font-bold">
             金額 <span class="text-debit">*</span>
@@ -995,14 +1013,15 @@ function revealFocused(event: KeyboardEvent): void {
 
     <!-- ── 中欄:誰付、誰分攤 ── -->
     <div :class="wide ? 'flex min-w-0 flex-col gap-5' : 'contents'">
-      <UiPanel :grow="wide">
+      <UiPanel :grow="wide" class="max-md:gap-2.5! max-md:py-3!">
         <ExpensePayerEditor
           v-model="payers" :members="payerChoices" :currency="currency"
           :amount-minor="amountMinor" :summary="payerSummary"
           :single-only="kind === 'personal'"
           :title="kind === 'personal' ? '這筆是誰花的' : undefined"
           :pot="kind === 'shared' ? pot : null"
-          :pot-label="potChipLabel"
+          :pot-label="pot?.name"
+          :pot-note="potChipNote"
           :pot-selected="fromPot"
           @update:pot-selected="fromPot = $event" />
 

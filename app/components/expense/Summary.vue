@@ -30,6 +30,8 @@ import { CURRENCY_LABEL, formatMoney, fromMinor, toMinor } from '~~/shared/money
 
 const props = defineProps<{
   tripId: string;
+  /** 有任何換匯紀錄:放一個到總覽錢包區的連結 */
+  hasWallets?: boolean;
   collapsible?: boolean;
   /** 高度被欄位限制住(xl):標題固定,只捲內容 */
   scroll?: boolean;
@@ -117,7 +119,17 @@ const showTotal = computed(() => !props.balanceError && !props.balanceLoading);
           </div>
         </div>
 
-        <div class="mt-3 border-t pt-3">
+        <!-- 用 #wallet:總覽只認這個 hash 來捲到錢包區,電腦版和手機版都會到 -->
+        <NuxtLink
+          v-if="hasWallets"
+          :to="{ path: `/t/${tripId}/overview`, hash: '#wallet' }"
+          class="mt-1 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary"
+        >
+          看每個人的現金還剩多少
+          <Icon name="lucide:chevron-right" size="1rem" class="shrink-0" aria-hidden="true" />
+        </NuxtLink>
+
+        <div class="border-t pt-3" :class="hasWallets ? 'mt-1' : 'mt-3'">
           <div class="flex flex-wrap items-baseline justify-between gap-x-3">
             <h3 class="text-sm font-bold">每人合計</h3>
             <p class="text-xs text-muted-foreground">換算{{ baseLabel }}·估算</p>

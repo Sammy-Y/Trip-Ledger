@@ -62,7 +62,6 @@ const api = useApi();
 // 記帳情境用 trip.id 當 key,而 props.tripId 是網址那一段(可能是 share_token)
 const { trip } = useTrip(() => props.tripId);
 const { defaults: entryDefaults } = useEntryDefaults(() => trip.value?.id);
-const { meId } = useMe(() => trip.value?.id, () => props.people);
 
 /**
  * 支援的幣別。和 overview.vue 用同一份清單 ——
@@ -118,13 +117,13 @@ function reset() {
     return;
   }
   // 新增:只有一個人的時候直接選好他 —— 多數旅程就是自己一個人在記。
-  // 多人時帶這台手機上次記帳的付款人,再來是「我」;都不在名單裡就留白。
+  // 多人時帶這台手機上次記帳的付款人;不在名單裡就留白。
   // 呼叫端指定了人(盤點)就以他為準。
   const inPeople = (id: string | null | undefined) => props.people.find(m => m.id === id)?.id;
   memberId.value = inPeople(props.preset?.memberId)
     ?? (props.people.length === 1
       ? props.people[0]!.id
-      : (inPeople(entryDefaults.value.payerId) ?? inPeople(meId.value) ?? ''));
+      : (inPeople(entryDefaults.value.payerId) ?? ''));
   costCurrency.value = props.baseCurrency;
   // 換到的預設成「不是本位幣的那一個」。在台灣換日幣是這個功能的主場景,
   // 而 currency === cost_currency 是寫不進去的(server 端與資料庫都擋)。

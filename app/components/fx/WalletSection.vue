@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * 錢包 —— 「我手上還剩多少現金」。自動註冊名稱是 <FxWalletSection>。issue #6 / #8
+ * 錢包 —— 「每個人手上還剩多少現金」。自動註冊名稱是 <FxWalletSection>。issue #6 / #8
  *
- * 「我」(見 useMe)的錢包排最前面並直接攤開,其他人每人收成一行。
- * 還沒選「我」時最上面先問(<FxWhoAmICard>)。換匯紀錄開在面板裡(v-model:list-open)。
- * 每人每幣別一塊 <FxWalletBlock>:「還剩」加一行算式。
- * 自己花和投入公費刻意分開列:投入公費的錢確實離手了,但那不是「我花的」(它會回到公費)。
+ * 所有人並列,每人一列:名字和逐幣別剩餘;展開才看得到明細
+ * (每幣別一塊 <FxWalletBlock>)。只有一個人時直接展開。
+ * 換匯紀錄開在面板裡(v-model:list-open)。
+ * 自己花和投入公費刻意分開列:投入公費的錢確實離手了,但那不算花掉(它會回到公費)。
  * 對不上時從「盤點」進 <FxReconcileSheet>。
  *
  * ── 為什麼整區包成一個元件 ──────────────────────────────────────
@@ -19,7 +19,7 @@
  */
 import type { FxExchange, Member, WalletSummary } from '~~/shared/types';
 import { CURRENCY_LABEL, exchangeRate, formatMoney, formatRate } from '~~/shared/money';
-import { createReusableTemplate, useTimeoutFn } from '@vueuse/core';
+import { useTimeoutFn } from '@vueuse/core';
 import { findWalletRow } from '~/lib/reconcile';
 
 const props = defineProps<{
@@ -41,28 +41,16 @@ const emit = defineEmits<{
 const api = useApi();
 const basePath = computed(() => `/api/trips/${encodeURIComponent(props.tripId)}/fx/exchanges`);
 
-// ── 「我是誰」與錢包的排列 ──────────────────────────────────
-// 存的 key 是 trip.id,而 props.tripId 是網址那一段(可能是 share_token)
-const { trip } = useTrip(() => props.tripId);
-const { meId, shouldAsk, choose, skip: skipMe } = useMe(() => trip.value?.id, () => props.people);
-const toast = useToast();
+// ── 哪幾個人展開著 ──────────────────────────────────────────
+/** 自己記著:盤點、重抓之後不能被收起來 */
+const opened = ref<Record<string, boolean>>({});
 
-/** 選完卡片就不見了,所以要回一聲「記住了」 */
-function chooseMe(id: string): void {
-  choose(id);
-  toast.success('記住了');
-}
-
-const myWallet = computed(() => props.wallets.find(w => w.memberId === meId.value) ?? null);
-const otherWallets = computed(() => props.wallets.filter(w => w.memberId !== meId.value));
-/** 收起來時也要看得出有人的錢包是負的 */
-const overdrawnOthers = computed(() => otherWallets.value
-  .filter(w => w.by_currency.some(c => c.remainingMinor < 0)).length);
-const [DefineOthers, OtherList] = createReusableTemplate();
-
-const whoSwitch = useTemplateRef('whoSwitch');
-// 首頁上面那格「我的現金」在略過選擇之後,要能直接叫出面板
-defineExpose({ askWho: () => whoSwitch.value?.show() });
+// 只有一個人時預設展開。寫進 opened 而不是每次現算 ——
+// 不然第二個人記了換匯之後,原本開著的那一列會自己收起來
+watch(() => props.wallets, (wallets) => {
+  const only = wallets.length === 1 ? wallets[0]! : null;
+  if (only) opened.value[only.memberId] ??= true;
+}, { immediate: true });
 
 // ── 換匯紀錄清單 ────────────────────────────────────────────
 /** null = 還沒抓過 / 抓失敗(再展開一次會重抓);[] = 抓到了但沒有紀錄 */
@@ -249,12 +237,8 @@ async function confirmDelete() {
 
 <template>
   <div class="flex min-w-0 flex-col gap-3 md:gap-5">
-    <FxWhoAmICard v-if="shouldAsk" :people="people" @choose="chooseMe" @skip="skipMe" />
-
-    <UiPanel :title="meId || !wallets.length ? '我的錢包' : '錢包'">
-      <template v-if="people.length && wallets.length" #action>
-        <UiAppButton variant="link" size="sm" class="px-0 max-md:hidden" @click="openCreate">記一筆換匯</UiAppButton>
-      </template>
+    <UiPanel title="錢包">
+      <template v-if="wallets.length" #meta>現金還剩</template>
 
       <!--
         還沒有任何換匯紀錄。入口一定要在這裡 ——
@@ -265,45 +249,28 @@ async function confirmDelete() {
         這裡就會算出實際成本的加權平均匯率,以及旅途中最想知道的那一個數字:
         <strong class="text-foreground">手上還剩多少現金</strong>。
       </p>
-      <p v-else-if="meId && !myWallet" class="text-sm leading-relaxed text-muted-foreground">
-        你還沒有換匯紀錄。記下換了多少,這裡就算得出手上還剩多少。
-      </p>
 
-      <!-- 「我」的錢包:排最前面、直接攤開 -->
-      <template v-if="myWallet">
-        <FxWalletBlock
-          v-for="(row, i) in myWallet.by_currency" :key="row.currency"
-          :row="row"
-          :name="myWallet.name"
-          :pot-name="potName"
-          @reconcile="openReconcile(myWallet, row.currency, row.remainingMinor)"
-        >
-          <!-- 「換匯紀錄」和最後一塊的「盤點」排同一行 -->
-          <template v-if="i === myWallet.by_currency.length - 1" #actions>
-            <UiAppButton variant="link" size="sm" class="px-0" @click="listOpen = true">換匯紀錄</UiAppButton>
-          </template>
-        </FxWalletBlock>
-      </template>
-
-      <!-- 其他人:一人一行,展開才看得到內容 -->
-      <DefineOthers>
-        <div class="flex flex-col gap-2">
+      <ul v-else class="flex flex-col gap-2">
+        <li v-for="w in wallets" :key="w.memberId" class="min-w-0 rounded-xl border">
           <UiDisclosure
-            v-for="w in otherWallets" :key="w.memberId"
+            v-model:open="opened[w.memberId]"
             as="h3"
-            trigger-class="min-h-11 rounded-xl border px-3"
+            trigger-class="min-h-14 rounded-xl px-2.5"
+            content-class="divide-y border-t px-3"
           >
             <template #trigger>
-              <UiPersonAvatar :name="w.name" size="sm" />
-              <span class="min-w-0 truncate text-sm font-semibold">{{ w.name }}</span>
+              <!-- 320 寬把位置讓給名字和金額 -->
+              <UiPersonAvatar :name="w.name" size="sm" class="max-[359px]:hidden" />
+              <span class="line-clamp-2 min-w-0 text-sm leading-snug font-semibold break-words">{{ w.name }}</span>
             </template>
             <!-- 幣別上下疊:並排的話 320px 上名字會被擠到看不見 -->
             <template #meta>
-              <span class="flex flex-col items-end">
+              <span class="flex flex-col items-end leading-tight">
                 <UiMoney
                   v-for="row in w.by_currency" :key="row.currency"
                   :minor="row.remainingMinor"
                   :currency="row.currency"
+                  class="text-lg! font-bold! max-[359px]:text-base! md:text-xl!"
                   :class="row.remainingMinor < 0 ? 'text-debit' : 'text-foreground'"
                 />
               </span>
@@ -311,37 +278,25 @@ async function confirmDelete() {
 
             <FxWalletBlock
               v-for="row in w.by_currency" :key="row.currency"
-              class="px-3 pt-2"
+              class="pt-2.5"
               :row="row"
               :name="w.name"
+              :titled="w.by_currency.length > 1"
               :pot-name="potName"
               @reconcile="openReconcile(w, row.currency, row.remainingMinor)"
             />
           </UiDisclosure>
-        </div>
-      </DefineOthers>
-      <template v-if="otherWallets.length">
-        <!-- 有「我」時整批收成一個開關,卡片才不會隨人數長高;還沒選的話這些就是主要內容 -->
-        <UiDisclosure v-if="meId" trigger-class="min-h-11" content-class="pt-1">
-          <template #trigger>
-            <span class="min-w-0 text-sm break-words">其他人的錢包({{ otherWallets.length }} 人)</span>
-          </template>
-          <template v-if="overdrawnOthers" #meta>
-            <span class="text-debit">{{ overdrawnOthers }} 人透支</span>
-          </template>
-          <OtherList />
-        </UiDisclosure>
-        <OtherList v-else />
-      </template>
+        </li>
+      </ul>
 
-      <!-- 電腦版的「記一筆換匯」在卡片右上角,這一排有東西才畫 -->
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-2" :class="myWallet && 'md:hidden'">
-        <UiAppButton v-if="wallets.length && !myWallet" variant="link" size="sm" class="px-0" @click="listOpen = true">
+      <!-- 兩個入口固定在卡片最下面,手機、電腦版同一個位置 -->
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <UiAppButton v-if="wallets.length" variant="link" size="sm" class="px-0" @click="listOpen = true">
           換匯紀錄
         </UiAppButton>
         <UiAppButton
           variant="outline" icon="lucide:plus"
-          :class="wallets.length && 'ml-auto md:hidden'"
+          :class="wallets.length && 'ml-auto'"
           :disabled="!people.length"
           @click="openCreate"
         >
@@ -351,7 +306,6 @@ async function confirmDelete() {
       <UiNotice v-if="!people.length" variant="inline" tone="warn">
         這趟還沒有成員(公費不算),先去「成員」頁加人 —— 換匯一定是某個人去換的。
       </UiNotice>
-      <FxWhoAmISwitch v-if="!shouldAsk" ref="whoSwitch" class="-my-1 -ml-2.5" :trip-id="tripId" :people="people" />
     </UiPanel>
 
     <!-- ── 逐筆換匯紀錄:加總沒辦法指認「是哪一天那一筆」,改錯 / 刪掉一律從這裡進去 ── -->
@@ -426,7 +380,6 @@ async function confirmDelete() {
       :trip-id="tripId"
       :member-id="target.memberId"
       :name="target.name"
-      :is-me="target.memberId === meId"
       :currency="target.currency"
       :book-minor="targetBook"
       @saved="emit('changed')"

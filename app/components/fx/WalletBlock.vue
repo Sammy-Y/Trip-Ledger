@@ -1,17 +1,19 @@
 <script setup lang="ts">
 /**
- * 一塊錢包(一個人、一個幣別)。自動註冊名稱是 <FxWalletBlock>。
+ * 一塊錢包(一個人、一個幣別)的明細。自動註冊名稱是 <FxWalletBlock>。
  *
- * 大字是「還剩」:旅途中打開來就是為了看這個數字。
- * 底下一行算式交代它怎麼來的,對不上的時候不必再點開。
+ * 「還剩」已經大字寫在上面那一列(<FxWalletSection>),這裡不重複:
+ * 只放算式、付了多少、透支警告和盤點。
  */
 import type { WalletCurrency } from '~~/shared/types';
 import { CURRENCY_LABEL, exchangeRate, formatMinor, formatMoney, formatRate } from '~~/shared/money';
 
 const props = defineProps<{
   row: WalletCurrency;
-  /** 錢包是誰的。畫面上標題已經有了,這裡只用在按鈕的無障礙名稱 */
+  /** 錢包是誰的。名字上面那一列已經有了,這裡用在透支警告和按鈕的無障礙名稱 */
   name: string;
+  /** 一個人有兩種以上幣別時,要標明這一塊是哪一個 */
+  titled?: boolean;
   /** 公費的名字,用在「投入公費」那一列的標籤。沒設公費時是 null */
   potName: string | null;
 }>();
@@ -47,7 +49,7 @@ const costText = computed(() => {
  *
  * 前兩列(自己花、投入公費)**一律顯示,即使是 0** —— 它們是主要內容,
  * 忽隱忽現的話使用者每次看到的版面都不一樣,而且 0 本身是有意義的答案
- * (「我還沒開始花」)。後面三列只在非 0 時出現:多數旅程根本不會用到。
+ * (「還沒開始花」)。後面三列只在非 0 時出現:多數旅程根本不會用到。
  */
 const lines = computed(() => {
   const row = props.row;
@@ -58,7 +60,7 @@ const lines = computed(() => {
   ];
   // 拿這個幣別再去換別的:換回台幣、當地 ATM 用日幣現金換……都是這一種。
   // 漏掉它的症狀正好是這個功能最不能出的錯:把日幣換回台幣之後,
-  // 錢包還說你手上有那筆錢。
+  // 錢包還說手上有那筆錢。
   if (row.exchangedOutMinor) {
     out.push({ key: 'out', label: '換成其他幣別', minor: row.exchangedOutMinor, sign: '-' });
   }
@@ -79,14 +81,10 @@ const formula = computed(() => [
 
 <template>
   <div class="min-w-0">
-    <p class="text-xs text-muted-foreground">還剩{{ currencyName }}</p>
-    <p
-      class="tnum text-[1.75rem] leading-tight font-bold break-words"
-      :class="row.remainingMinor < 0 ? 'text-debit' : 'text-foreground'"
-    >{{ row.remainingMinor < 0 ? '-' : '' }}{{ formatMoney(Math.abs(row.remainingMinor), row.currency) }}</p>
+    <h4 v-if="titled" class="text-sm font-bold">{{ currencyName }}</h4>
 
     <!-- 每一項整組換行,「− 自己花」不會和它的數字分家 -->
-    <p class="tnum mt-1 flex flex-wrap gap-x-1 text-xs leading-relaxed text-muted-foreground">
+    <p class="tnum flex flex-wrap gap-x-1 text-xs leading-relaxed text-muted-foreground">
       <span v-for="part in formula" :key="part">{{ part }}</span>
     </p>
     <p v-if="costText" class="tnum text-xs leading-relaxed break-words text-muted-foreground">
@@ -98,22 +96,19 @@ const formula = computed(() => [
       而那是「少記了一筆」而不是「記錯了」。擋下來只會讓人沒辦法繼續記帳。
     -->
     <UiNotice v-if="row.remainingMinor < 0" variant="inline" tone="warn" class="mt-1.5">
-      花掉的比換到的多 —— 通常是在當地 ATM 提過款、或有人先幫你墊了現金還沒記進來。
+      花掉的比換到的多 —— 通常是在當地 ATM 提過款、或有人先墊了現金給{{ name }}還沒記進來。
       補記一筆換匯就會歸位。
     </UiNotice>
 
-    <div class="flex flex-wrap items-center gap-x-4">
-      <span class="flex flex-wrap items-center gap-x-1.5">
-        <span class="text-xs text-muted-foreground">和實際數的不一樣?</span>
-        <UiAppButton
-          variant="link" size="sm" class="px-0"
-          :aria-label="`盤點 ${name} 的${currencyName}`"
-          @click="emit('reconcile')"
-        >
-          盤點
-        </UiAppButton>
-      </span>
-      <slot name="actions" />
+    <div class="flex flex-wrap items-center gap-x-1.5">
+      <span class="text-xs text-muted-foreground">和實際數的不一樣?</span>
+      <UiAppButton
+        variant="link" size="sm" class="px-0"
+        :aria-label="`盤點 ${name} 的${currencyName}`"
+        @click="emit('reconcile')"
+      >
+        盤點
+      </UiAppButton>
     </div>
   </div>
 </template>

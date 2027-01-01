@@ -47,17 +47,6 @@ const { trip, members, people, pot, fxDefaults, pending, error, refresh } = useT
 const api = useApi();
 const toast = useToast();
 const { defaults, categoryChips, recentGroups, rememberExpense } = useEntryDefaults(() => trip.value?.id);
-const { meId } = useMe(() => trip.value?.id, people);
-
-/**
- * 付款人預設:上次的付款人還在名單裡就照舊,否則用「我」。
- * ExpenseForm 掛載當下就同步讀這包,所以用 computed 而不是事後回填。
- */
-const formDefaults = computed(() => {
-  const d = defaults.value;
-  if (people.value.some((m) => m.id === d.payerId) || !meId.value) return d;
-  return { ...d, payerId: meId.value };
-});
 
 // 單欄時這頁底部還黏著「記下這筆」,toast 要再往上讓,連續記帳時才不會點到它。
 // 只對手機有效:md 以上的位置寫死在 UiAppToaster,768–1023 寬還是會短暫蓋到
@@ -79,7 +68,7 @@ const groupChips = computed<string[][]>(() => {
 });
 
 /**
- * 公費剩餘與我的現金都從 balance 取。
+ * 公費剩餘與各人的現金都從 balance 取。
  * key 刻意不和總覽、結算共用:換頁時新頁先掛載、舊頁後卸載,同一個 key 還有人用就不會重抓,
  * 旅伴剛記的帳會讓總覽停在舊餘額(支出清單卻是新的)。
  * 記完一筆會重抓;公費另外先在本地扣掉,重抓回來之前數字就是對的。
@@ -99,14 +88,12 @@ watch(balanceState.data, (balance) => {
 }, { immediate: true });
 
 /** 重抓中的現金是上一筆之前的數字,寧可先不顯示 */
-const myCash = computed(() => {
-  if (!meId.value || balanceState.status.value !== 'success') return null;
-  const wallet = balanceState.data.value?.wallets.find((w) => w.memberId === meId.value);
-  if (!wallet) return null;
-  return {
-    memberId: meId.value,
-    left: Object.fromEntries(wallet.by_currency.map((r) => [r.currency, r.remainingMinor])),
-  };
+const cashByMember = computed(() => {
+  if (balanceState.status.value !== 'success') return null;
+  return Object.fromEntries((balanceState.data.value?.wallets ?? []).map((w) => [
+    w.memberId,
+    Object.fromEntries(w.by_currency.map((r) => [r.currency, r.remainingMinor])),
+  ]));
 });
 
 function spendFromPot(payload: Record<string, unknown>): void {
@@ -139,7 +126,6 @@ function announceSaved(payload: Record<string, unknown>, refreshed: Promise<unkn
   if (!payerId) return;
   const currency = String(payload.currency);
   const name = members.value.find((m) => m.id === payerId)?.name ?? '';
-  const isMe = payerId === meId.value;
 
   // 重抓失敗時 data 是 null,找不到列就維持原本那則
   refreshed
@@ -147,7 +133,7 @@ function announceSaved(payload: Record<string, unknown>, refreshed: Promise<unkn
       if (closed || seq !== latestSave) return;
       const row = findWalletRow(balanceState.data.value?.wallets, payerId, currency);
       if (!row) return;
-      const { text, negative } = cashLeftText({ row, name, isMe });
+      const { text, negative } = cashLeftText({ row, name });
       // 更新會讓 sonner 的倒數從頭算,所以一般情況不用另外處理
       if (!negative) {
         toast.success(title, { id, description: text });
@@ -223,11 +209,11 @@ async function onSubmit(payload: Record<string, unknown>) {
       ref="form"
       layout="page"
       kind-target="#entry-kind"
-      :my-cash="myCash"
+      :cash-by-member="cashByMember"
       :members="members"
       :base-currency="trip?.base_currency ?? 'TWD'"
       :fx-defaults="fxDefaults"
-      :defaults="formDefaults"
+      :defaults="defaults"
       :categories="categoryChips"
       :recent-groups="groupChips"
       :pot-remaining="potRemaining"

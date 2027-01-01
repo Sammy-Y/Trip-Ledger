@@ -19,7 +19,6 @@ const props = defineProps<{
   tripId: string;
   memberId: string;
   name: string;
-  isMe: boolean;
   currency: string;
   /** app 算出來的剩餘(最小單位) */
   bookMinor: number;
@@ -66,10 +65,7 @@ watch(open, (isOpen) => {
 }, { immediate: true });
 
 const currencyName = computed(() => CURRENCY_LABEL[props.currency] ?? props.currency);
-const who = computed(() => (props.isMe ? '你' : props.name));
-const title = computed(() => (props.isMe
-  ? `盤點你的${currencyName.value}`
-  : `盤點 ${props.name} 的${currencyName.value}`));
+const title = computed(() => `盤點 ${props.name} 的${currencyName.value}`);
 
 const wholeOnly = computed(() => (EXPONENT[props.currency] ?? 2) === 0);
 
@@ -110,7 +106,7 @@ async function record() {
     parentStale = false;
     open.value = false;
     emit('saved');
-    toast.success(`記下了「${UNRECORDED_CATEGORY}」${money(r.diffMinor)},${props.isMe ? '' : `${props.name} 的`}現金現在剩 ${money(r.actual)}`);
+    toast.success(`記下了「${UNRECORDED_CATEGORY}」${money(r.diffMinor)}。${props.name} 現金還剩 ${money(r.actual)}`);
   }
   catch (e) {
     if (isAbortError(e)) return;
@@ -154,7 +150,7 @@ async function record() {
             <UiMoney :minor="book" :currency="currency" />
           </UiStatRow>
           <template v-if="result">
-            <UiStatRow :label="isMe ? '你手上' : '實際手上'">
+            <UiStatRow label="實際手上">
               {{ money(result.actual) }}
             </UiStatRow>
             <UiStatRow strong :label="result.direction === 'short' ? '少了' : result.direction === 'over' ? '多了' : '差'">
@@ -170,7 +166,7 @@ async function record() {
               會記下什麼
             </p>
             <div class="flex min-w-0">
-              <span class="min-w-0 truncate">{{ who }}</span>
+              <span class="min-w-0 truncate">{{ name }}</span>
               <span class="shrink-0">的個人花費 · 現金</span>
             </div>
             <UiStatRow :label="`${UNRECORDED_CATEGORY} · 今天`">
@@ -190,7 +186,7 @@ async function record() {
           <p>手上比 app 算的多,這裡不會記任何東西。可能是:</p>
           <ul class="list-disc space-y-1 pl-5">
             <li>有一次換匯或提款沒記</li>
-            <li>有人給了{{ who }}錢</li>
+            <li>有人給了 {{ name }} 錢</li>
             <li>有一筆其實是刷卡,卻記成現金</li>
           </ul>
         </div>

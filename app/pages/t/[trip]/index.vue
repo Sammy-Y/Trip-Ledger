@@ -56,22 +56,8 @@ const balanceState = useAsyncData<Balance | null>(
 const sharedList = computed<Expense[]>(() => sharedTrack.data.value ?? []);
 const personalList = computed<Expense[]>(() => personalTrack.data.value ?? []);
 
-// ── 我是誰 / 我的現金 ───────────────────────────────────────
-// 用 trip.id 而不是網址那一段:同一趟可能從 id 或 share_token 進來
-const { meId, shouldAsk, choose, skip: skipMe } = useMe(() => trip.value?.id, people);
-
-/** 選完卡片就不見了,所以要回一聲「記住了」,順便說去哪裡改 */
-function chooseMe(id: string): void {
-  choose(id);
-  toast.success(`記住了,你是${memberName(id)}`, { description: '選錯的話到「成員」頁改。' });
-}
-
-/** 空陣列 = 首頁不多出任何東西(沒選我是誰、我沒有錢包、還沒抓到或抓失敗) */
-const myCash = computed(() => {
-  if (balanceState.error.value) return [];
-  const wallets = balanceState.data.value?.wallets ?? [];
-  return wallets.find((w) => w.memberId === meId.value)?.by_currency ?? [];
-});
+/** 有人記過換匯,摘要卡才放「看每個人的現金還剩」的連結 */
+const hasWallets = computed(() => !!balanceState.data.value?.wallets?.length);
 
 // ── 全部 / 共同 / 個人 ──────────────────────────────────────
 type Tab = 'all' | Kind;
@@ -678,18 +664,12 @@ async function confirmDelete(): Promise<void> {
 <template>
   <!-- xl 高度固定成剩下的視窗高(扣掉外框上下內距),太矮時用 min-height 退回整頁捲動 -->
   <div
-    class="flex flex-1 flex-col gap-3 md:gap-5 xl:h-[calc(100dvh-4rem)] xl:flex-none"
-    :class="shouldAsk && totalCount ? 'xl:min-h-[52rem]' : 'xl:min-h-[40rem]'"
+    class="flex flex-1 flex-col gap-3 md:gap-5 xl:h-[calc(100dvh-4rem)] xl:min-h-[40rem] xl:flex-none"
   >
     <UiPageHeader title="支出" />
 
-    <!-- 不看有沒有花費:剛開的旅程就可以先認人 -->
-    <FxWhoAmICard v-if="shouldAsk" :people="people" @choose="chooseMe" @skip="skipMe" />
-
     <!-- 整頁只有一件事可說的時候(錯誤 / 載入中 / 還沒有帳)不分欄 -->
     <template v-if="!totalCount">
-      <FxMyCashCard v-if="myCash.length" :trip-id="tripId" :rows="myCash" />
-
       <UiNotice v-if="panelError" tone="debit">
         {{ panelError }}
         <template #action>
@@ -705,11 +685,15 @@ async function confirmDelete(): Promise<void> {
         <UiEmptyState
           icon="lucide:receipt"
           title="這趟還沒有任何花費"
-          description="在店門口付完錢就順手記一筆,回國才不用翻收據對帳。共同花費會自動分攤,個人花費只算你自己的。"
+          description="在店門口付完錢就順手記一筆,回國才不用翻收據對帳。共同花費會自動分攤,個人花費只算自己的。"
         >
           <UiAppButton :to="`/t/${tripId}/new`" icon="lucide:plus">記第一筆</UiAppButton>
           <UiAppButton variant="ghost" :to="`/t/${tripId}/members`" icon="lucide:users">
             先確認成員
+          </UiAppButton>
+          <!-- 出發前常常只換了錢、還沒花:摘要卡這時不在,錢包的入口放這裡 -->
+          <UiAppButton v-if="hasWallets" variant="ghost" :to="`/t/${tripId}/overview#wallet`" icon="lucide:wallet">
+            看每個人的現金還剩多少
           </UiAppButton>
         </UiEmptyState>
       </UiPanel>
@@ -737,7 +721,7 @@ async function confirmDelete(): Promise<void> {
       </div>
 
       <div class="flex flex-col gap-3 lg:grid lg:flex-1 lg:grid-cols-2 lg:items-stretch lg:gap-5 xl:min-h-0 xl:grid-cols-3 xl:grid-rows-[minmax(0,1fr)]">
-        <!-- ═════════ 左:篩選、我的現金、摘要 ═════════ -->
+        <!-- ═════════ 左:篩選、摘要 ═════════ -->
         <div class="flex min-w-0 flex-col gap-3 lg:gap-5 xl:min-h-0">
           <UiPanel v-if="isWide" title="篩選與排序">
             <template v-if="filterActive" #action>
@@ -751,12 +735,10 @@ async function confirmDelete(): Promise<void> {
             />
           </UiPanel>
 
-          <FxMyCashCard v-if="myCash.length" :trip-id="tripId" :rows="myCash" />
-
           <ExpenseSummary
             v-if="showSummary"
             :class="isWide && 'flex-1 xl:min-h-40'" :scroll="hasDetailColumn"
-            :trip-id="tripId" :collapsible="!isWide" :loading="summaryLoading" :total-count="totalCount"
+            :trip-id="tripId" :has-wallets="hasWallets" :collapsible="!isWide" :loading="summaryLoading" :total-count="totalCount"
             :tracks="trackSummaries" :members="memberStats" :base-currency="baseCurrency"
             :total-base="tripTotalBase" :unconverted="unconvertedCount"
             :balance-loading="balanceLoading" :balance-error="balanceError"
@@ -821,7 +803,7 @@ async function confirmDelete(): Promise<void> {
                 :icon="tab === 'personal' ? 'lucide:user' : 'lucide:users'"
                 :title="tab === 'personal' ? '還沒有個人花費' : '還沒有共同花費'"
                 :description="tab === 'personal'
-                  ? '自己買的伴手禮、扭蛋、咖啡記在這裡 —— 只算進你自己的統計,不會分給別人。'
+                  ? '自己買的伴手禮、扭蛋、咖啡記在這裡 —— 只算進付款人自己的統計,不會分給別人。'
                   : '住宿、交通、一起吃的那幾餐記在這裡,結算時會算出誰欠誰多少。'"
               >
                 <UiAppButton variant="outline" :to="`/t/${tripId}/new`" icon="lucide:plus">記一筆</UiAppButton>

@@ -39,7 +39,7 @@ Nuxt 4 · TypeScript · Cloudflare Workers · D1
 - **誰墊錢 vs 誰受益分開** — 一筆支出可以是「喧刷卡付了 6,274,但實際是民用 3,857、喧用 2,417」
 - **算出誰要給誰多少錢** — 淨額 + 貪婪法減少轉帳筆數
 - **逐幣別分開結算** — 台幣一組、日幣一組,絕不相加
-- **雙軌帳本** — 共同花費(要分攤)與個人花費(只算自己),最後給你「我自己合計多少」
+- **雙軌帳本** — 共同花費(要分攤)與個人花費(只算自己),最後算得出「每個人合計多少」
 - **結算回合** — 「今晚先把今天的帳結掉」,下次只列還沒結的明細。
   但**金額一律用整趟重算**,不是只算未結的那幾筆 —— 理由見下方,那是這個功能的核心
 - **公費(common pot)** — 大家先各拿一筆錢出來,吃飯直接從公費付。結算時算出公費該退誰多少
@@ -142,11 +142,11 @@ app/
   components/
     expense/  ExpenseForm · PayerEditor · SplitEditor · EntrySummary
               ExpenseRow · ExpenseDetail · Actions · Filters · Summary · CategoryTag
-    overview/ 總覽的各張卡：Tabs · People · Transfers · Recent · Upcoming · Amount
+    overview/ 總覽的各張卡：CashTile · Tabs · People · Transfers · Recent · Upcoming · Amount
     pot/      公費：Panel · MoveSheet（投入 / 退還）· LogSheet（金流紀錄）
     settle/   TransferCard · TransferSummary · MemberBalanceRow
               RoundPanel ★ · RoundItemList · RoundTransferList · RoundHistoryCard · RepaymentList
-    fx/       WalletSection · WalletBlock · MyCashCard · ExchangeSheet · ReconcileSheet · WhoAmI*
+    fx/       WalletSection · WalletBlock · ExchangeSheet · ReconcileSheet
     plan/     ReservationCard · ZoneCheck
     shadcn/   shadcn-vue 的產生檔,<ScXxx>
     ui/       共用元件,<UiXxx>:AppButton · AppField · AppSelect · AmountInput
@@ -155,9 +155,9 @@ app/
               PageHeader · Panel · StatTile · SectionHeader · FieldGroup · StatRow · IconTile · PersonAvatar
               Money · EmptyState · LoadingBlock
   lib/          date · expense · category · split · transfer-text · confirm-snapshot
-                me · cash-left · reconcile · utils（要自己 import）
+                cash-left · reconcile · utils（要自己 import）
   composables/  useApi · useTrip · useTripId · usePushSubscription
-                useAuth · useMe · useEntryDefaults · useShareText · useShareLink
+                useAuth · useEntryDefaults · useShareText · useShareLink
                 useTripName · useToast
   service-worker/sw.ts        自訂 SW：接收推播,再打 POST /api/push/notices 取內容
   assets/css/main.css         設計系統（token,只有淺色）
@@ -908,7 +908,7 @@ node scripts/import-excel.mjs http://localhost:3000
   ✔ settle
   ✔ money
   ...
-全部 20 個測試檔通過。
+全部 19 個測試檔通過。
 ```
 
 </details>
@@ -930,7 +930,7 @@ node scripts/import-excel.mjs http://localhost:3000
 全部**零依賴** —— 用 `node --experimental-strip-types` 直接跑,不需要 vitest 或任何 test runner。
 
 ```bash
-pnpm test           # 20 個單元測試檔（不需要 dev server）       702 項 + fuzz
+pnpm test           # 19 個單元測試檔（不需要 dev server）       702 項 + fuzz
 pnpm test:api       # API 整合測試（需要 dev server）
 pnpm test:features  # 只跑公費 / 成員 / 手續費 / 訂位那一支         143 項
 pnpm test:rounds    # 只跑結算回合那一支（需要 dev server）        406 項
@@ -970,7 +970,6 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | `cron-config.test.ts` | 8 | `nuxt.config.ts` ↔ `wrangler.jsonc` 的 cron 同步 |
 | `vue-compile.test.mjs` | 123 | 所有 SFC 實際編譯 |
 | `app-lib.test.ts` | 47 | `app/lib` 的純函式:裝置時區的日期、佔位說明、剩下的平分、結算確認框的快照比對 |
-| `me.test.ts` | 37 | 「我是誰」:localStorage 讀回來的壞資料、成員離開後重新詢問、公費不是人、只有一個人就不問 |
 | `reconcile.test.ts` | 40 | 盤點:少了 / 多了 / 一樣的方向、日幣不收小數、補記那筆的 payload |
 | `cash-left.test.ts` | 12 | 記完現金支出那句「還剩多少」:刷卡與多人合付不講、負數的說法 |
 | `settle.fuzz.ts` | 20000 | 隨機案例:全部歸零、不漏帳、轉帳 ≤ n−1 筆 |
@@ -1437,7 +1436,7 @@ CRUD 與 2–10 人結算是微秒級,沒問題。**不要在 Worker 裡跑 OCR*
   四個合計欄與 Excel 摘要區完全吻合
   (共同 台幣 45,902 / 日幣 148,863;個人 台幣 −2,062 / 日幣 99,952)
 - **702 項單元測試 + 1533 項 API 整合測試 + 20,000 筆 fuzz** 全綠
-  (`pnpm test` 的 20 個測試檔全部執行完才回報,見 Bugs Fixed)
+  (`pnpm test` 的 19 個測試檔全部執行完才回報,見 Bugs Fixed)
 - 公費的不變量(剩餘 = −淨額)由兩條獨立計算路徑交叉驗證
 - **結算回合的兩個範圍**(算術 = 整趟 / 明細 = 未標記)由 `test/ledger.test.ts` 與
   `test/api.rounds.test.ts` 兩層守住,含「公費墊款後不會重複要錢」與

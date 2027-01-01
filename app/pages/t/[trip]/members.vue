@@ -21,9 +21,6 @@ const { copyText } = useShareText();
 /** 旅程還沒到手:有沒有公費、能不能分享都還不知道,不能先畫出來 */
 const firstLoad = computed(() => pending.value && !trip.value);
 
-/** 名單上標「我」用;存的 key 是 trip.id,不是網址那一段 */
-const { meId } = useMe(() => trip.value?.id, () => people.value);
-
 const errorMessage = ref<string | null>(null);
 
 // ── 新增 ────────────────────────────────────────────────────
@@ -133,7 +130,7 @@ async function confirmDelete() {
 // 拿它當分享連結,朋友點開只會看到「找不到這個旅程」。
 const copied = ref(false);
 
-const SHARE_STEPS = ['把連結貼到旅行的群組', '旅伴點開,選自己是哪一位', '各自把付掉的那筆記下來'];
+const SHARE_STEPS = ['把連結貼到旅行的群組', '旅伴點開就能看到這趟的帳', '各自把付掉的那筆記下來'];
 
 async function copyLink() {
   if (!shareUrl.value) return;
@@ -166,7 +163,7 @@ async function copyLink() {
       <UiLoadingBlock :rows="3" variant="plain" :amount="false" label="成員載入中" />
     </UiPanel>
 
-    <!-- xl 三欄:名單 / 公費與「你是誰」/ 分享。lg 兩欄時分享橫跨整排 -->
+    <!-- xl 三欄:名單 / 公費 / 分享。lg 兩欄時分享橫跨整排 -->
     <div v-else class="grid flex-1 grid-cols-1 items-stretch gap-3 md:gap-5 lg:grid-cols-2 xl:grid-cols-3">
       <div class="flex min-w-0 flex-col">
         <UiPanel title="成員名單" grow>
@@ -200,11 +197,11 @@ async function copyLink() {
                 <UiAppButton variant="outline" size="sm" icon="lucide:x" class="shrink-0" aria-label="取消" @click="cancelEdit" />
               </template>
 
-              <!-- 一般顯示:名字不截斷。「我」接在名字後面,不會自己多佔一行 -->
+              <!-- 一般顯示:名字不截斷 -->
               <template v-else>
                 <span class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                   <span class="min-w-0 text-[0.9375rem] leading-snug font-medium break-words @max-[18rem]:text-sm">
-                    {{ m.name }}<ScBadge v-if="m.id === meId" variant="neutral" class="ml-1.5 align-middle">我</ScBadge>
+                    {{ m.name }}
                   </span>
                   <span v-if="m.is_pot" class="text-xs text-muted-foreground">共用的錢</span>
                 </span>
@@ -243,9 +240,9 @@ async function copyLink() {
         </UiPanel>
       </div>
 
-      <div class="flex min-w-0 flex-col gap-3 md:gap-5">
-        <!-- ── 公費 ── 只有一個人時沒有「你是誰」那張卡,改由這張撐到底 -->
-        <UiPanel title="公費" :grow="people.length < 2">
+      <div class="flex min-w-0 flex-col">
+        <!-- ── 公費 ── -->
+        <UiPanel title="公費" grow>
           <p class="text-sm leading-relaxed text-muted-foreground">
             出國常見的做法:大家先各拿一筆錢出來放公費,吃飯、門票直接從公費付,
             不用每筆都分帳。記帳時在「誰付的錢」點「公費」,就會自動由全體成員均分,
@@ -276,14 +273,6 @@ async function copyLink() {
           </UiNotice>
           <p v-else class="text-xs leading-relaxed text-muted-foreground max-xl:hidden">
             公費不是一個人,不會被算進任何分攤。
-          </p>
-        </UiPanel>
-
-        <UiPanel v-if="people.length >= 2" title="這台手機上你是誰" grow>
-          <FxWhoAmISwitch card :trip-id="tripId" :people="people" />
-          <!-- 手機不放:按「換一位」開的面板裡有同一句 -->
-          <p class="text-xs leading-relaxed text-muted-foreground max-md:hidden">
-            只記在這台手機上,用來直接告訴你手上還剩多少。換一支手機要再選一次。
           </p>
         </UiPanel>
       </div>

@@ -2,10 +2,10 @@
 /**
  * 總覽 —— 一頁看完這趟的全貌。
  *
- * 電腦版(xl):一排四個重點數字(總花費、公費、我的現金、還沒結清),下面三欄
+ * 電腦版(xl):一排四個重點數字(總花費、公費、現金還剩、還沒結清),下面三欄
  *   左  每人這趟花費、這樣轉就結清了
  *   中  最近的支出
- *   右  公費、我的錢包、接下來的行程與預約
+ *   右  公費、錢包、接下來的行程與預約
  * 手機版:總花費大卡、三格可點的數字、分頁(每人花費 / 公費 / 錢包),
  *   目的是 375×667 不捲動就看得到總花費、三個數字和分頁。
  * 兩種版面是同一份 DOM,用 CSS 換排列 —— 面板和請求才不會有兩份。
@@ -14,7 +14,7 @@
  * 只有「換算本位幣」那一欄是估算的參考值,而且必須標明。
  */
 import type { Balance, Expense, Kind } from '~~/shared/types';
-import { CURRENCY_LABEL, exchangeRate, formatMoney, formatRate, fromMinor, toMinor } from '~~/shared/money';
+import { CURRENCY_LABEL, formatMoney, fromMinor, toMinor } from '~~/shared/money';
 import { useMediaQuery } from '@vueuse/core';
 import { recordedTransfers } from '~/lib/confirm-snapshot';
 
@@ -158,7 +158,7 @@ const roundUnit = (minor: number, currency: string) => toMinor(Math.round(fromMi
 const totalSub = computed(() => totals.value
   .map(t => short(t.sharedMinor + t.personalMinor, t.currency)).join(' ＋ '));
 
-// ── 公費 / 我的現金 / 還沒結清 ───────────────────────────────
+// ── 公費 / 還沒結清 ─────────────────────────────────────────
 const potRows = computed(() => primaryFirst(potInfo.value?.by_currency ?? []));
 
 const potSub = computed(() => {
@@ -168,23 +168,6 @@ const potSub = computed(() => {
     ? ` · 用掉 ${Math.round((main.spentMinor / main.contributedMinor) * 100)}%` : '';
   const rest = others.map(r => short(r.remainingMinor, r.currency)).join('、');
   return `投入 ${short(main.contributedMinor, main.currency)}${used}${rest ? ` · 另有 ${rest}` : ''}`;
-});
-
-const { me, meId, shouldAsk } = useMe(() => trip.value?.id, people);
-const myRows = computed(() => primaryFirst(
-  wallets.value.find(w => w.memberId === meId.value)?.by_currency ?? []));
-
-const mySub = computed(() => {
-  const [main, ...others] = myRows.value;
-  if (!people.value.length) return '先去「成員」加人';
-  if (!me.value) return '選了才知道是誰的錢包';
-  if (!main) return '記下換了多少,就算得出剩多少';
-  const paid = main.costs.length === 1 ? main.costs[0]! : null;
-  const rate = paid
-    ? exchangeRate(main.exchangedInMinor, main.currency, paid.amountMinor, paid.currency) : null;
-  const rest = others.map(r => short(r.remainingMinor, r.currency)).join('、');
-  return `換了 ${short(main.exchangedInMinor, main.currency)}${rate == null ? '' : ` · 平均 ${formatRate(rate)}`}`
-    + (rest ? ` · 另有 ${rest}` : '');
 });
 
 /** 結清建議只看兩端都是真人的轉帳,和結算頁同一套 */
@@ -258,7 +241,7 @@ async function onPotSaved() {
   logSheet.value?.invalidate();
 }
 
-// ── 從首頁跳到錢包(#wallet)──────────────────────────────────
+// ── 從支出頁跳到錢包(#wallet)──────────────────────────────────
 /**
  * 錢包區在資料回來之後才存在,路由器內建的 hash 捲動那時多半已經找不到目標。
  * 所以自己補捲一次。三個請求都要等:上面的卡片晚一步長出來會把錢包往下推。
@@ -289,21 +272,14 @@ onMounted(() => {
     });
   }, { immediate: true, flush: 'post' });
 });
+/** 點「現金還剩」那格:手機切到錢包分頁,電腦版捲到錢包區 */
 function goWallet() {
   tab.value = 'wallet';
-  void nextTick(() => walletAnchor.value?.scrollIntoView({ block: 'nearest' }));
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  void nextTick(() => walletAnchor.value?.scrollIntoView({
+    behavior: reduce ? 'auto' : 'smooth', block: isMobile.value ? 'nearest' : 'start',
+  }));
 }
-
-// 型別寫明:它出現在自己所屬元件的 template 裡,讓 TS 自己推會繞成一圈
-const walletSection = useTemplateRef<{ askWho: () => void }>('walletSection');
-
-/** 「我的現金」那格點下去做什麼;電腦版已經選好「我」時沒有動作 */
-const myTileAction = computed<{ to?: string; onClick?: () => void }>(() => {
-  if (!people.value.length) return { to: `/t/${tripId.value}/members` };
-  // 按過「先不選」之後卡片不在了,直接開面板,不然點了像沒反應
-  if (!me.value) return { onClick: (): void => (shouldAsk.value ? goWallet() : walletSection.value?.askWho()) };
-  return isMobile.value ? { onClick: goWallet } : {};
-});
 </script>
 
 <template>
@@ -373,17 +349,10 @@ const myTileAction = computed<{ to?: string; onClick?: () => void }>(() => {
           <template v-if="!isMobile" #sub>{{ potSub }}</template>
         </UiStatTile>
 
-        <UiStatTile
-          :compact="isMobile" :label="isMobile ? '我還剩' : '我的現金還剩'"
-          v-bind="myTileAction"
-        >
-          <span v-if="!me" class="text-primary" :class="!isMobile && 'text-xl'">
-            {{ people.length ? (isMobile ? '選我是誰' : '選一下你是誰') : '—' }}
-          </span>
-          <OverviewAmount v-else-if="myRows[0]" :text="short(myRows[0].remainingMinor, myRows[0].currency)" />
-          <span v-else class="text-muted-foreground" :class="!isMobile && 'text-xl'">還沒換匯</span>
-          <template v-if="!isMobile" #sub>{{ mySub }}</template>
-        </UiStatTile>
+        <OverviewCashTile
+          :trip-id="tripId" :wallets="wallets" :has-people="!!people.length"
+          :compact="isMobile" :compare-currency="byUsage" @open="goWallet"
+        />
 
         <UiStatTile
           :compact="isMobile" label="還沒結清"
@@ -427,14 +396,13 @@ const myTileAction = computed<{ to?: string; onClick?: () => void }>(() => {
               @deposit="moveSheet?.show('in')" @refund="moveSheet?.show('out')" @log="logOpen = true"
             />
           </div>
-          <!-- scroll-margin 讓錨點停在手機 sticky 標頭下面 -->
+          <!-- scroll-margin 讓錨點停在手機 sticky 標頭和分頁列下面(路由器捲到的是這裡,不是分頁列) -->
           <div
-            id="wallet" ref="walletAnchor" class="flex min-w-0 scroll-mt-24 flex-col md:scroll-mt-4"
+            id="wallet" ref="walletAnchor" class="flex min-w-0 scroll-mt-40 flex-col md:scroll-mt-4"
             :class="tab !== 'wallet' && 'max-md:hidden'"
           >
             <div v-bind="panelAttrs('wallet')" class="flex min-w-0 flex-col">
               <FxWalletSection
-                ref="walletSection"
                 v-model:list-open="exchangesOpen"
                 :trip-id="tripId"
                 :wallets="wallets"
