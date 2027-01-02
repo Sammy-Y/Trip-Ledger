@@ -1,16 +1,17 @@
 <script setup lang="ts">
 /**
- * 錢包 —— 「我手上還剩多少現金」。自動註冊名稱是 <FxWalletSection>。issue #6 / #8
+ * 錢包 —— 「每個人手上還剩多少現金」。自動註冊名稱是 <FxWalletSection>。issue #6 / #8
  *
- * 「我」(見 useMe)的錢包排最前面並直接攤開,其他人每人收成一行。
- * 每人每幣別一塊 <FxWalletBlock>:預設只看「還剩」,自己花 / 投入公費等明細收合。
- * 那兩個刻意分開列:投入公費的錢確實離手了,但那不是「我花的」(它會回到公費)。
+ * 所有人並列,每人一列:名字和逐幣別剩餘;展開才看得到明細
+ * (每幣別一塊 <FxWalletBlock>)。只有一個人時直接展開。
+ * 換匯紀錄開在面板裡(v-model:list-open)。
+ * 自己花和投入公費刻意分開列:投入公費的錢確實離手了,但那不算花掉(它會回到公費)。
  * 對不上時從「盤點」進 <FxReconcileSheet>。
  *
  * ── 為什麼整區包成一個元件 ──────────────────────────────────────
  *
- * overview.vue 已經 1200 多行,而這一區自己就有清單、表單、刪除確認幾塊狀態。
- * 塞進去的話那頁的 script 會有兩套互不相干的 CRUD 狀態機並排
+ * 這一區自己就有清單、表單、刪除確認幾塊狀態。
+ * 塞進 overview.vue 的話那頁的 script 會有兩套互不相干的 CRUD 狀態機並排
  * (公費金流一套、換匯一套),而它們的變數名字只差一兩個字 ——
  * 那是「改到錯的那一套」最好的溫床。
  *
@@ -40,18 +41,22 @@ const emit = defineEmits<{
 const api = useApi();
 const basePath = computed(() => `/api/trips/${encodeURIComponent(props.tripId)}/fx/exchanges`);
 
-// ── 「我是誰」與錢包的排列 ──────────────────────────────────
-// 存的 key 是 trip.id,而 props.tripId 是網址那一段(可能是 share_token)
-const { trip } = useTrip(() => props.tripId);
-const { meId } = useMe(() => trip.value?.id, () => props.people);
+// ── 哪幾個人展開著 ──────────────────────────────────────────
+/** 自己記著:盤點、重抓之後不能被收起來 */
+const opened = ref<Record<string, boolean>>({});
 
-const myWallet = computed(() => props.wallets.find(w => w.memberId === meId.value) ?? null);
-const otherWallets = computed(() => props.wallets.filter(w => w.memberId !== meId.value));
+// 只有一個人時預設展開。寫進 opened 而不是每次現算 ——
+// 不然第二個人記了換匯之後,原本開著的那一列會自己收起來
+watch(() => props.wallets, (wallets) => {
+  const only = wallets.length === 1 ? wallets[0]! : null;
+  if (only) opened.value[only.memberId] ??= true;
+}, { immediate: true });
 
 // ── 換匯紀錄清單 ────────────────────────────────────────────
 /** null = 還沒抓過 / 抓失敗(再展開一次會重抓);[] = 抓到了但沒有紀錄 */
 const list = ref<FxExchange[] | null>(null);
-const listOpen = ref(false);
+/** 由父層控制:「更多 → 換匯紀錄」要能直接打開 */
+const listOpen = defineModel<boolean>('listOpen', { default: false });
 const listLoading = ref(false);
 const listError = ref('');
 
@@ -72,11 +77,10 @@ async function loadList() {
   }
 }
 
-function toggleList() {
-  listOpen.value = !listOpen.value;
-  // 只在第一次展開時抓 —— 多數人進總覽是要看剩餘,不是看逐筆紀錄
-  if (listOpen.value && list.value == null && !listLoading.value) void loadList();
-}
+// 只在打開時抓 —— 多數人進總覽是要看剩餘,不是看逐筆紀錄
+watch(listOpen, (isOpen) => {
+  if (isOpen && list.value == null && !listLoading.value) void loadList();
+}, { immediate: true });
 
 const memberName = (id: string) =>
   props.people.find(m => m.id === id)?.name ?? '未知成員';
@@ -146,11 +150,14 @@ function goExchange() {
 async function onSaved() {
   // 父層重抓 balance(錢包的數字),這裡重抓清單。
   emit('changed');
-  // 清單已經展開過就一起更新;沒展開過的話,第一次記完直接打開 ——
-  // 剛記的那一筆看得到,才知道自己記進去了(而且「改 / 刪」的入口只在這裡)。
-  if (list.value == null) listOpen.value = true;
-  await loadList();
+  // 清單已經打開過就一起更新;沒打開過的話,第一次記完直接打開 ——
+  // 剛記的那一筆看得到,才知道自己記進去了(而且「改 / 刪」的入口只在那裡)。
+  // 一樣等換匯面板離場完,不然焦點會被它收尾時搶走。
+  // 面板本來就開著(載入失敗時從面板裡記的)要直接重抓:listOpen 沒有變化,watch 不會觸發。
+  if (list.value == null && !listOpen.value) listAfterClose.start();
+  else await loadList();
 }
+const listAfterClose = useTimeoutFn(() => { listOpen.value = true; }, 300, { immediate: false });
 
 // ── 刪除 ────────────────────────────────────────────────────
 const deleteTarget = ref<FxExchange | null>(null);
@@ -229,103 +236,81 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <ScCard as="section" class="p-4">
-    <div class="flex items-start gap-3">
-      <UiIconTile icon="lucide:wallet" size="sm" />
-      <div class="min-w-0 flex-1">
-        <!-- 還沒有錢包時沒有「盤點」可以按,不要提它 -->
-        <UiSectionHeader
-          title="錢包"
-          :description="wallets.length
-            ? '每個人手上的現金還剩多少。和實際數的不一樣,就按「盤點」。'
-            : '每個人手上的現金還剩多少。'"
-        />
-      </div>
-    </div>
+  <div class="flex min-w-0 flex-col gap-3 md:gap-5">
+    <UiPanel title="錢包">
+      <template v-if="wallets.length" #meta>現金還剩</template>
 
-    <!--
-      還沒有任何換匯紀錄。入口一定要在這裡 ——
-      沒有入口的話這個功能等於不存在(同「還沒有設公費」那張卡的做法)。
-    -->
-    <div v-if="!wallets.length" class="mt-3 rounded-xl bg-muted p-3">
-      <p class="text-sm leading-relaxed text-muted-foreground">
+      <!--
+        還沒有任何換匯紀錄。入口一定要在這裡 ——
+        沒有入口的話這個功能等於不存在(同「還沒有設公費」那張卡的做法)。
+      -->
+      <p v-if="!wallets.length" class="text-sm leading-relaxed text-muted-foreground">
         還沒有任何換匯紀錄。把出發前在台灣換的每一筆記下來(換到多少、匯率或付出多少),
         這裡就會算出實際成本的加權平均匯率,以及旅途中最想知道的那一個數字:
         <strong class="text-foreground">手上還剩多少現金</strong>。
       </p>
-    </div>
 
-    <!-- 「我」的錢包:排最前面、直接攤開 -->
-    <div v-if="myWallet" class="mt-4">
-      <h3 class="flex min-w-0 items-center gap-2 text-sm font-semibold">
-        <UiPersonAvatar :name="myWallet.name" size="sm" />
-        <span class="min-w-0 truncate">{{ myWallet.name }}</span>
-      </h3>
-      <FxWalletBlock
-        v-for="row in myWallet.by_currency" :key="row.currency"
-        class="mt-2"
-        :row="row"
-        :name="myWallet.name"
-        :pot-name="potName"
-        @reconcile="openReconcile(myWallet, row.currency, row.remainingMinor)"
-      />
-    </div>
+      <ul v-else class="flex flex-col gap-2">
+        <li v-for="w in wallets" :key="w.memberId" class="min-w-0 rounded-xl border">
+          <UiDisclosure
+            v-model:open="opened[w.memberId]"
+            as="h3"
+            trigger-class="min-h-14 rounded-xl px-2.5"
+            content-class="divide-y border-t px-3"
+          >
+            <template #trigger>
+              <!-- 320 寬把位置讓給名字和金額 -->
+              <UiPersonAvatar :name="w.name" size="sm" class="max-[359px]:hidden" />
+              <span class="line-clamp-2 min-w-0 text-sm leading-snug font-semibold break-words">{{ w.name }}</span>
+            </template>
+            <!-- 幣別上下疊:並排的話 320px 上名字會被擠到看不見 -->
+            <template #meta>
+              <span class="flex flex-col items-end leading-tight">
+                <UiMoney
+                  v-for="row in w.by_currency" :key="row.currency"
+                  :minor="row.remainingMinor"
+                  :currency="row.currency"
+                  class="text-lg! font-bold! max-[359px]:text-base! md:text-xl!"
+                  :class="row.remainingMinor < 0 ? 'text-debit' : 'text-foreground'"
+                />
+              </span>
+            </template>
 
-    <!-- 其他人:一人一行,展開才看得到內容 -->
-    <UiDisclosure
-      v-for="w in otherWallets" :key="w.memberId"
-      as="h3"
-      class="mt-2"
-      trigger-class="min-h-11 rounded-xl border px-3"
-    >
-      <template #trigger>
-        <UiPersonAvatar :name="w.name" size="sm" />
-        <span class="min-w-0 truncate text-sm font-semibold">{{ w.name }}</span>
-      </template>
-      <!-- 幣別上下疊:並排的話 320px 上名字會被擠到看不見 -->
-      <template #meta>
-        <span class="flex flex-col items-end">
-          <UiMoney
-            v-for="row in w.by_currency" :key="row.currency"
-            :minor="row.remainingMinor"
-            :currency="row.currency"
-            :class="row.remainingMinor < 0 ? 'text-debit' : 'text-foreground'"
-          />
-        </span>
-      </template>
+            <FxWalletBlock
+              v-for="row in w.by_currency" :key="row.currency"
+              class="pt-2.5"
+              :row="row"
+              :name="w.name"
+              :titled="w.by_currency.length > 1"
+              :pot-name="potName"
+              @reconcile="openReconcile(w, row.currency, row.remainingMinor)"
+            />
+          </UiDisclosure>
+        </li>
+      </ul>
 
-      <FxWalletBlock
-        v-for="row in w.by_currency" :key="row.currency"
-        class="mt-2"
-        :row="row"
-        :name="w.name"
-        :pot-name="potName"
-        @reconcile="openReconcile(w, row.currency, row.remainingMinor)"
-      />
-    </UiDisclosure>
+      <!-- 兩個入口固定在卡片最下面,手機、電腦版同一個位置 -->
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <UiAppButton v-if="wallets.length" variant="link" size="sm" class="px-0" @click="listOpen = true">
+          換匯紀錄
+        </UiAppButton>
+        <UiAppButton
+          variant="outline" icon="lucide:plus"
+          :class="wallets.length && 'ml-auto'"
+          :disabled="!people.length"
+          @click="openCreate"
+        >
+          記一筆換匯
+        </UiAppButton>
+      </div>
+      <UiNotice v-if="!people.length" variant="inline" tone="warn">
+        這趟還沒有成員(公費不算),先去「成員」頁加人 —— 換匯一定是某個人去換的。
+      </UiNotice>
+    </UiPanel>
 
-    <FxWhoAmISwitch v-if="wallets.length" class="mt-2" :trip-id="tripId" :people="people" />
-
-    <!--
-      ── 逐筆換匯紀錄 ──
-      上面是加總,加總沒辦法指認「是哪一天那一筆」,所以改錯 / 刪掉一律從這裡進去
-      (同公費金流那一區的判斷)。
-    -->
-    <UiDisclosure
-      :open="listOpen"
-      class="mt-4"
-      trigger-class="min-h-11 rounded-xl bg-muted px-3"
-      @update:open="toggleList"
-    >
-      <template #trigger>
-        <Icon name="lucide:arrow-left-right" size="15" class="shrink-0 text-muted-foreground" />
-        <span class="min-w-0 truncate text-sm font-medium">換匯紀錄</span>
-      </template>
-      <template #meta>
-        記錯了可以改或刪
-      </template>
-
-      <div class="mt-2 overflow-hidden rounded-xl border">
+    <!-- ── 逐筆換匯紀錄:加總沒辦法指認「是哪一天那一筆」,改錯 / 刪掉一律從這裡進去 ── -->
+    <UiAppSheet v-model:open="listOpen" title="換匯紀錄">
+      <div class="overflow-hidden rounded-xl border">
         <p class="border-b px-3 py-2 text-xs leading-relaxed text-muted-foreground">
           逐筆列出,新的在最上面。這張紀錄不影響任何結算 —— 改或刪都不會動到誰欠誰。
         </p>
@@ -372,18 +357,12 @@ async function confirmDelete() {
           </li>
         </ul>
       </div>
-    </UiDisclosure>
-
-    <UiAppButton
-      variant="outline" block class="mt-3" icon="lucide:plus"
-      :disabled="!people.length"
-      @click="openCreate"
-    >
-      記一筆換匯
-    </UiAppButton>
-    <UiNotice v-if="!people.length" variant="inline" tone="warn" class="mt-2">
-      這趟還沒有成員(公費不算),先去「成員」頁加人 —— 換匯一定是某個人去換的。
-    </UiNotice>
+      <template #footer>
+        <UiAppButton variant="outline" block icon="lucide:plus" :disabled="!people.length" @click="openCreate">
+          記一筆換匯
+        </UiAppButton>
+      </template>
+    </UiAppSheet>
 
     <FxExchangeSheet
       v-model:open="sheetOpen"
@@ -401,7 +380,6 @@ async function confirmDelete() {
       :trip-id="tripId"
       :member-id="target.memberId"
       :name="target.name"
-      :is-me="target.memberId === meId"
       :currency="target.currency"
       :book-minor="targetBook"
       @saved="emit('changed')"
@@ -461,5 +439,5 @@ async function confirmDelete() {
         </p>
       </template>
     </UiConfirmSheet>
-  </ScCard>
+  </div>
 </template>

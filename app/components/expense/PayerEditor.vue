@@ -39,10 +39,21 @@ const props = withDefaults(defineProps<{
   singleOnly?: boolean;
   /** 區塊標題(個人花費時改成「這筆是誰花的」) */
   title?: string;
+  /** 給了就在人名後面多一顆公費 chip */
+  pot?: Member | null;
+  potLabel?: string;
+  /** 公費名字後面的剩餘,例如「(剩 JP¥9,000)」。手機用小一號的字,才擠得進人名那一排 */
+  potNote?: string;
 }>(), {
   singleOnly: false,
   title: '誰付的錢',
+  pot: null,
+  potLabel: '公費',
+  potNote: '',
 });
+
+/** 公費付:不走付款人名單,由 ExpenseForm 的 fromPot 接手(付款人與分攤一起鎖) */
+const potSelected = defineModel<boolean>('potSelected', { default: false });
 
 const model = defineModel<PayerDraft[]>({ required: true });
 
@@ -53,7 +64,7 @@ const symbol = computed(() => CURRENCY_SYMBOL[props.currency] ?? '');
 /** 台幣可以填到分,日幣只到整數 */
 const step = computed(() => (props.currency === 'JPY' ? 1 : 0.01));
 
-const isMulti = computed(() => multi.value && !props.singleOnly);
+const isMulti = computed(() => multi.value && !props.singleOnly && !potSelected.value);
 
 /** 成員清單的順序 —— 選取結果照這個順序排,勾選誰都不會讓列表跳動 */
 const memberOrder = computed(() => new Map(props.members.map((m, i) => [m.id, i])));
@@ -72,12 +83,15 @@ function amountOf(id: string): number | null {
   return model.value.find(p => p.member_id === id)?.amount ?? null;
 }
 
-/** 單一模式:點一下就換人(不是勾選,是取代)。'' = 還沒選 */
-const singlePayer = computed<string>({
-  get: () => model.value[0]?.member_id ?? '',
-  set: (id) => { model.value = [{ member_id: id, amount: null }]; },
-});
-const payerOptions = computed(() => props.members.map(m => ({ value: m.id, label: m.name })));
+/** 單一模式:點一下就換人(不是勾選,是取代) */
+function pickSingle(id: string): void {
+  // 從公費點回人名時,先前開過的多人墊款不能跟著回來:點的是「這個人付」
+  multi.value = false;
+  // 正在用公費付時點人名 = 不用公費了
+  if (potSelected.value) potSelected.value = false;
+  else if (model.value[0]?.member_id === id) return;
+  model.value = [{ member_id: id, amount: null }];
+}
 
 function toggle(id: string): void {
   if (isSelected(id)) {
@@ -96,13 +110,15 @@ function enableMulti(): void {
   multi.value = true;
 }
 
-/** 收回單一模式:留下第一位真人(公費不留),並把金額清成 null(= 視為全額) */
+/** 收回單一模式:留下第一位勾選的真人(公費不留),並把金額清成 null(= 視為全額) */
 function disableMulti(): void {
   multi.value = false;
   if (!model.value.length) return;
   const pots = new Set(props.members.filter(m => m.is_pot).map(m => m.id));
+  // 沒勾任何真人就留白,不替使用者挑;整趟只有一個人時才直接帶他
+  const persons = props.members.filter(m => !m.is_pot);
   const keep = model.value.find(p => !pots.has(p.member_id))?.member_id
-    ?? props.members.find(m => !m.is_pot)?.id;
+    ?? (persons.length === 1 ? persons[0]!.id : undefined);
   model.value = keep ? [{ member_id: keep, amount: null }] : [];
 }
 
@@ -117,6 +133,8 @@ watch(
 // 成員被刪掉 / 名單更新時,把不存在的人從選取中移除
 watch(() => props.members, (list) => {
   const ids = new Set(list.map(m => m.id));
+  // 公費不在名單裡也留著:它由公費那顆 chip 管,不能在這裡被默默刪掉
+  if (props.pot) ids.add(props.pot.id);
   const kept = model.value.filter(p => ids.has(p.member_id));
   if (kept.length !== model.value.length) model.value = kept;
 });
@@ -149,6 +167,8 @@ function fillRemainder(id: string): void {
 // ── 顯示用文字 ──────────────────────────────────────────────
 const hasAmount = computed(() => props.amountMinor > 0);
 
+const CHIP = 'min-h-11 max-w-full min-w-11 cursor-pointer truncate rounded-full border px-3.5 max-md:px-3 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50';
+
 /** 差額狀態:對上 / 還差 / 超出。文字要講清楚差多少,不能只說「不符」 */
 const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; text: string }>(() => {
   const { diffMinor, unfilled } = props.summary;
@@ -175,20 +195,19 @@ const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; te
 </script>
 
 <template>
-  <ScCard as="section" class="p-4">
+  <div class="min-w-0">
     <UiSectionHeader
-      class="mb-3"
-      size="sm"
-      :title="title"
+      class="mb-2"
+      :title="!isMulti && !potSelected && !model.length ? `${title}(還沒選)` : title"
       :description="singleOnly
         ? '個人花費就記在這個人名下。'
-        : isMulti ? '每人填自己實際付出去的金額。' : '先墊錢的人。和「誰要分攤」是兩件事。'"
+        : isMulti ? '每人填自己實際付出去的金額。' : undefined"
     >
-      <template v-if="!singleOnly" #action>
+      <template v-if="!singleOnly && !potSelected" #action>
         <UiAppButton
           variant="plain"
           size="sm"
-          class="-mr-2"
+          class="-my-2.5 -mr-2"
           :icon="isMulti ? 'lucide:user' : 'lucide:users'"
           @click="isMulti ? disableMulti() : enableMulti()"
         >
@@ -197,14 +216,36 @@ const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; te
       </template>
     </UiSectionHeader>
 
-    <!-- ── 單一付款人:一排人名,點一下就選好 ── -->
-    <UiSegmented
-      v-if="!isMulti"
-      v-model="singlePayer"
-      variant="chips"
-      :options="payerOptions"
-      :aria-label="title"
-    />
+    <!-- ── 單一付款人:一排人名,點一下就選好;公費排最後,顏色不同(它不是人)── -->
+    <!-- 手機的間距收一點:少換一排,下面的分攤列才不會被黏底的送出鈕蓋住 -->
+    <div v-if="!isMulti" class="flex flex-wrap gap-2 max-md:gap-1.5" role="group" :aria-label="title">
+      <button
+        v-for="m in members.filter(x => !x.is_pot)"
+        :key="m.id"
+        type="button"
+        :class="[CHIP, !potSelected && model[0]?.member_id === m.id
+          ? 'border-primary bg-primary text-primary-foreground'
+          : 'border-input bg-card',
+          // 長名字自己佔一行的話,手機第一屏會看不到最後面的公費
+          'max-md:max-w-36']"
+        :title="m.name"
+        :aria-pressed="!potSelected && model[0]?.member_id === m.id"
+        @click="pickSingle(m.id)"
+      >
+        {{ m.name }}
+      </button>
+      <button
+        v-if="pot"
+        type="button"
+        :class="[CHIP, potSelected
+          ? 'border-credit bg-credit text-credit-foreground'
+          : 'border-credit/30 bg-credit-soft text-credit']"
+        :aria-pressed="potSelected"
+        @click="potSelected = !potSelected"
+      >
+        {{ potLabel }}<span v-if="potNote" class="tnum max-md:text-xs">{{ potNote }}</span>
+      </button>
+    </div>
 
     <!-- ── 多人共同墊款:勾選 + 各自金額 ── -->
     <div v-else class="divide-y">
@@ -241,12 +282,28 @@ const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; te
       </UiToggleRow>
     </div>
 
-    <!-- ── 合計 / 差額 ── -->
-    <div class="mt-3 rounded-xl bg-muted px-3 py-2.5">
+    <button
+      v-if="isMulti && pot"
+      type="button"
+      class="mt-1"
+      :class="[CHIP, 'border-credit/30 bg-credit-soft text-credit']"
+      aria-pressed="false"
+      @click="potSelected = true"
+    >
+      改由{{ potLabel }}{{ potNote }}付
+    </button>
+
+    <!--
+      ── 合計 / 差額 ── 單一付款人付全額時不用講,摘要裡看得到。
+      單一模式還沒選人也不放這塊:剛進頁面就是這個狀態,多一塊會把手機第一屏往下推,
+      標題的「還沒選」和送出前的問題清單已經講了。
+    -->
+    <div v-if="isMulti || (model.length && !summary.treatedAsFull)" class="mt-3 rounded-xl bg-muted px-3 py-2.5">
       <p v-if="!model.length" class="text-xs text-muted-foreground">
         還沒選付款人。沒有付款人就算不出誰欠誰,所以這欄一定要填。
       </p>
 
+      <!-- 多人模式只勾一人又沒填:欄位是 0,實際是付全額,要講出來 -->
       <UiNotice v-else-if="summary.treatedAsFull" variant="inline">
         <span v-if="hasAmount">
           {{ members.find(m => m.id === model[0]?.member_id)?.name ?? '這個人' }}
@@ -284,5 +341,5 @@ const diffState = computed<{ tone: 'credit' | 'warn' | 'debit'; icon: string; te
         </UiAppButton>
       </template>
     </div>
-  </ScCard>
+  </div>
 </template>

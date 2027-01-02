@@ -56,27 +56,9 @@ function encodePng(w, h, rgba) {
   ]);
 }
 
-// ── 色彩:main.css 的 token 是 oklch,這裡轉成 sRGB ──────────
-function oklchToRgb(L, C, Hdeg) {
-  const h = (Hdeg * Math.PI) / 180;
-  const a = C * Math.cos(h), b = C * Math.sin(h);
-  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
-  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
-  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
-  const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3;
-  const lin = [
-     4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
-  ];
-  return lin.map((v) => {
-    const c = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(Math.max(v, 0), 1 / 2.4) - 0.055;
-    return Math.round(Math.min(1, Math.max(0, c)) * 255);
-  });
-}
-
-// --primary: oklch(0.205 0 0),#171717 —— 和 UI 同一個墨色
-const INK = oklchToRgb(0.205, 0, 0);
+// ── 色彩 ────────────────────────────────────────────────────
+// --primary: #0369a1 —— 和 UI 同一個海藍
+const INK = [0x03, 0x69, 0xa1];
 
 // ── 繪製 ────────────────────────────────────────────────────
 /**

@@ -72,7 +72,7 @@ const bodyClass = computed(() => {
     class="flex items-start gap-1.5 text-xs leading-relaxed"
     :class="INLINE_CLASS[tone]"
   >
-    <Icon v-if="iconName" :name="iconName" size="14" class="mt-0.5 shrink-0" aria-hidden="true" />
+    <Icon v-if="iconName" :name="iconName" size="0.875rem" class="mt-0.5 shrink-0" aria-hidden="true" />
     <div class="min-w-0 flex-1 break-words">
       <p v-if="title" class="font-semibold">{{ title }}</p>
       <slot />
@@ -94,7 +94,7 @@ const bodyClass = computed(() => {
     :role="tone === 'debit' || alert ? 'alert' : undefined"
     class="flex items-start gap-2.5 px-3.5 py-3"
   >
-    <Icon v-if="iconName" :name="iconName" size="16" class="mt-0.5 shrink-0" aria-hidden="true" />
+    <Icon v-if="iconName" :name="iconName" size="1rem" class="mt-0.5 shrink-0" aria-hidden="true" />
 
     <div class="min-w-0 flex-1 space-y-1">
       <ScAlertTitle v-if="title" class="line-clamp-none leading-5 break-words">

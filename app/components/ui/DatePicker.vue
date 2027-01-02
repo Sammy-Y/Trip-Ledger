@@ -139,7 +139,7 @@ function focusDay(event: Event) {
         </span>
         <!-- 窄欄先讓出圖示,日期本身不能被截掉。class 掛在外層:Icon 自己的 display 樣式蓋得過 hidden -->
         <span class="flex shrink-0 text-muted-foreground @max-[10.5rem]:hidden">
-          <Icon name="lucide:calendar" size="16" />
+          <Icon name="lucide:calendar" size="1rem" />
         </span>
       </button>
     </ScPopoverTrigger>

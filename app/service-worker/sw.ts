@@ -31,7 +31,7 @@ self.addEventListener('push', (event: PushEvent) => {
     // 收到 push 一定要顯示點什麼,取不到內容就用預設文案
     if (!notices.length) return show('訂位即將開放', '點開看哪一家', 'reservation', '/');
 
-    // 每一筆各一則:同時到期的兩家店不能互相蓋掉。點了直接開到那趟旅程的預約頁。
+    // 每一筆各一則:同時到期的兩家店不能互相蓋掉。點了直接開到那趟旅程的「行程與預約」頁。
     await Promise.all(notices.map((n) => show(
       `${n.name} 即將開放訂位`,
       n.note || '準備搶位',

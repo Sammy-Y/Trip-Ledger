@@ -145,7 +145,7 @@ const COLUMN_CLASS = 'relative flex h-55 flex-col gap-0.5 overflow-y-auto oversc
         <span :id="valueId" class="tnum truncate" :class="!parsed && 'text-muted-foreground'">
           {{ display }}
         </span>
-        <Icon name="lucide:clock" size="16" class="shrink-0 text-muted-foreground" />
+        <Icon name="lucide:clock" size="1rem" class="shrink-0 text-muted-foreground" />
       </button>
     </ScPopoverTrigger>
 

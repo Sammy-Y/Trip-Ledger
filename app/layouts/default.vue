@@ -2,11 +2,14 @@
 /**
  * 整體外框。
  *
- * 手機(< md):頂部細標頭(旅程名 + 分享)+ 固定在底部的 tab bar,
- *              主要動作留在拇指可及的下緣 —— 這是站在店門口單手操作的工具。
- * md 以上   :左側 240px 直向 rail(品牌 / 旅程名 / 導覽 / 分享),底部 tab bar 隱藏。
+ * 手機(< md):固定在底部的五格導覽(總覽 / 支出 / 記一筆 / 結算 / 更多),
+ *              旅程名和頁面標題在各頁的 <UiPageHeader> 裡。
+ * md 以上   :左側 13.75rem 側邊欄(旅程名 / 導覽 / 記一筆),內容填滿剩下的寬度。
  *
- * 沒有 tripId 的路由(例如進入頁 /)不顯示任何導覽,內容區也不留 rail 的位置。
+ * 版面內距由這裡給,頁面不要再加。<main> 是至少一個視窗高的 flex 直欄,
+ * 頁面根節點加 `flex flex-1 flex-col` 就能撐到底。
+ *
+ * 沒有 tripId 的路由(進入頁 /)不顯示任何導覽,維持置中的窄欄。
  */
 const route = useRoute();
 const tripId = useTripId();
@@ -14,15 +17,8 @@ const tripId = useTripId();
 /** 有 tripId 才代表「在某趟旅程裡」,才需要導覽 */
 const inTrip = computed(() => !!tripId.value);
 
-// useTrip 以 tripId 當 useAsyncData 的 key,所以 layout 和 page 同時呼叫
-// 也只會打一次 API、看到同一份資料。沒有 tripId 時它自己不會發請求。
-const { trip, pending, shareUrl } = useTrip(tripId);
-
-const tripName = computed(() => trip.value?.name?.trim() || '');
-/** 名稱還在路上時顯示骨架,不要讓標頭空一下再跳出文字 */
-const tripLoading = computed(() => pending.value && !tripName.value);
-/** 載不到名稱時的替代標題:至少讓使用者看得出自己在哪趟旅程 */
-const tripFallback = computed(() => (tripId.value ? `旅程 ${tripId.value.slice(0, 6)}` : '旅遊記帳'));
+const { people } = useTrip(tripId);
+const { tripName, tripLoading, displayName } = useTripName();
 
 // 進到任何旅程頁就記進「最近開啟」—— 直接貼連結進來的人也會被記住,
 // 下次回進入頁就有一鍵回去的捷徑。
@@ -38,210 +34,152 @@ watch(
 interface NavItem {
   to: string;
   label: string;
-  icon: string;
+  /** 只有手機底部導覽會畫圖示 */
+  icon?: string;
+  /** 這些路由也算在這一項底下 */
+  also?: string[];
 }
 
-const nav = computed<NavItem[]>(() => {
-  const base = `/t/${tripId.value}`;
-  return [
-    { to: `${base}/overview`, label: '總覽', icon: 'lucide:layout-dashboard' },
-    { to: base, label: '支出', icon: 'lucide:receipt-text' },
-    { to: `${base}/new`, label: '記一筆', icon: 'lucide:circle-plus' },
-    { to: `${base}/settle`, label: '結算', icon: 'lucide:scale' },
-    { to: `${base}/plan`, label: '預約', icon: 'lucide:calendar-clock' },
-    { to: `${base}/members`, label: '成員', icon: 'lucide:users' },
-  ];
-});
+const base = computed(() => `/t/${tripId.value}`);
+
+const pages = computed(() => ({
+  overview: { to: `${base.value}/overview`, label: '總覽', icon: 'lucide:layout-dashboard' },
+  expenses: { to: base.value, label: '支出', icon: 'lucide:receipt-text' },
+  settle: { to: `${base.value}/settle`, label: '結算', icon: 'lucide:scale' },
+  plan: { to: `${base.value}/plan`, label: '行程與預約' },
+  members: { to: `${base.value}/members`, label: '成員' },
+}));
+
+const sideNav = computed<NavItem[]>(() => Object.values(pages.value));
+
+/** 手機底部導覽:null 是中間那顆「記一筆」 */
+const tabs = computed<(NavItem | null)[]>(() => [
+  pages.value.overview,
+  pages.value.expenses,
+  null,
+  pages.value.settle,
+  {
+    to: `${base.value}/more`,
+    label: '更多',
+    icon: 'lucide:ellipsis',
+    also: [pages.value.plan.to, pages.value.members.to],
+  },
+]);
+
+const trimSlash = (p: string) => p.replace(/\/+$/, '') || '/';
 
 /**
  * 支出列表是預設頁,只在完全相符時 active(否則每一頁都會把它一起點亮);
  * 其餘頁允許底下再長出子路由(例如日後的支出詳情頁)。
  */
-function isActive(to: string): boolean {
-  const trim = (p: string) => p.replace(/\/+$/, '') || '/';
-  const path = trim(route.path);
-  const target = trim(to);
-  if (target === trim(`/t/${tripId.value}`)) return path === target;
+function matches(to: string): boolean {
+  const path = trimSlash(route.path);
+  const target = trimSlash(to);
+  if (target === trimSlash(base.value)) return path === target;
   return path === target || path.startsWith(`${target}/`);
 }
 
-// ── 分享連結 ────────────────────────────────────────────────
-type ShareState = 'idle' | 'copied' | 'error';
-const shareState = ref<ShareState>('idle');
-let shareTimer: ReturnType<typeof setTimeout> | undefined;
-
-const SHARE_UI: Record<ShareState, { icon: string; label: string; short: string; tone: string }> = {
-  idle: { icon: 'lucide:link', label: '分享連結', short: '分享', tone: '' },
-  copied: { icon: 'lucide:check', label: '已複製連結', short: '已複製', tone: 'text-foreground' },
-  error: { icon: 'lucide:triangle-alert', label: '複製失敗,請手動複製網址', short: '失敗', tone: 'text-warn' },
-};
-const shareUi = computed(() => SHARE_UI[shareState.value]);
-
-const { copyText } = useShareText();
-
-/**
- * 分享用的網址。
- *
- * ⚠️ 不能直接用 window.location.href。從旅程列表點進來時網址是
- * /t/<trip-id>/...,而 trip id 對沒有權限的人是無效的 —— 複製那個給朋友,
- * 對方只會看到「找不到這個旅程」。一定要把識別碼換成 share_token,
- * 同時保留目前所在的子頁面(旅伴點進來會落在同一個畫面)。
- */
-const shareHref = computed<string | null>(() => {
-  if (!shareUrl.value) return null;
-  const suffix = route.path.replace(`/t/${tripId.value}`, '');
-  return `${shareUrl.value}${suffix}`;
-});
-
-async function copyShareLink(): Promise<void> {
-  const url = shareHref.value;
-  if (!url) return;
-  const ok = await copyText(url);
-  shareState.value = ok ? 'copied' : 'error';
-  clearTimeout(shareTimer);
-  shareTimer = setTimeout(() => {
-    shareState.value = 'idle';
-  }, 2400);
+function isActive(item: NavItem): boolean {
+  return matches(item.to) || !!item.also?.some(matches);
 }
 
-onBeforeUnmount(() => clearTimeout(shareTimer));
+const newTo = computed(() => `${base.value}/new`);
 </script>
 
 <template>
-  <div class="min-h-[100dvh] bg-background">
-    <!-- ───────── md 以上:左側直向 rail ───────── -->
+  <div class="min-h-dvh bg-background">
+    <!-- ───────── md 以上:側邊欄 ───────── -->
     <aside
       v-if="inTrip"
-      class="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-60 md:flex-col
-             md:overflow-y-auto md:overscroll-contain md:border-r md:bg-card md:px-3 md:py-5"
+      class="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-55 md:flex-col md:gap-1
+             md:overflow-y-auto md:overscroll-contain md:border-r md:bg-card md:px-3.5 md:py-4"
     >
       <NuxtLink
         to="/"
-        class="mb-2 inline-flex min-h-11 w-fit items-center gap-2 rounded-lg px-2 text-xs
+        class="flex min-h-11 w-fit shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs
                text-muted-foreground transition-colors hover:text-foreground"
       >
-        <Icon name="lucide:plane-takeoff" size="14" />
+        <Icon name="lucide:plane-takeoff" size="0.875rem" />
         <span>旅遊記帳</span>
       </NuxtLink>
 
-      <div class="mb-6 px-2">
+      <div class="px-2.5 pb-3">
         <ScSkeleton v-if="tripLoading" class="h-6 w-36 bg-muted" />
-        <h1 v-else class="text-lg leading-snug font-semibold tracking-tight text-balance text-foreground">
-          {{ tripName || tripFallback }}
-        </h1>
+        <!-- 不是 h1:整頁的 h1 是 UiPageHeader 的頁面標題 -->
+        <p v-else class="text-lg leading-snug font-bold text-balance break-words">{{ displayName }}</p>
+        <p v-if="people.length" class="mt-1 text-xs text-muted-foreground">
+          <span class="tnum">{{ people.length }}</span> 位成員
+        </p>
       </div>
 
       <nav aria-label="旅程導覽" class="flex flex-col gap-1">
         <NuxtLink
-          v-for="item in nav"
+          v-for="item in sideNav"
           :key="item.to"
           :to="item.to"
-          class="flex min-h-11 items-center gap-3 rounded-lg px-3 text-[0.9375rem]
-                 transition active:scale-[0.985] motion-reduce:transition-none motion-reduce:active:scale-100"
-          :class="isActive(item.to)
-            ? 'bg-primary font-semibold text-primary-foreground'
-            : 'text-muted-foreground hover:bg-accent hover:text-foreground'"
-          :aria-current="isActive(item.to) ? 'page' : undefined"
+          class="flex min-h-11 items-center rounded-lg px-3 text-[0.9375rem] transition-colors motion-reduce:transition-none"
+          :class="isActive(item)
+            ? 'bg-primary-soft font-bold text-primary-soft-foreground'
+            : 'text-foreground/85 hover:bg-accent'"
+          :aria-current="isActive(item) ? 'page' : undefined"
         >
-          <Icon :name="item.icon" size="18" class="shrink-0" />
-          <span>{{ item.label }}</span>
+          {{ item.label }}
         </NuxtLink>
       </nav>
 
-      <div class="mt-auto pt-6">
-        <UiAppButton
-          variant="ghost"
-          block
-          v-if="shareHref"
-          :icon="shareUi.icon"
-          :class="['text-sm', shareUi.tone]"
-          @click="copyShareLink"
-        >
-          {{ shareUi.label }}
-        </UiAppButton>
-        <p class="mt-2 px-1 text-[0.6875rem] leading-relaxed text-muted-foreground">
-          有連結就能一起記帳,旅伴不必註冊。
-        </p>
-      </div>
+      <UiAppButton :to="newTo" icon="lucide:plus" block class="mt-3 shrink-0 font-semibold">
+        記一筆
+      </UiAppButton>
     </aside>
 
-    <!-- ───────── 手機:頂部標頭 ───────── -->
-    <header v-if="inTrip" class="sticky top-0 z-20 border-b bg-background/85 backdrop-blur-md md:hidden">
-      <div class="flex min-h-14 items-center gap-3 px-4">
-        <div class="min-w-0 flex-1">
-          <!-- 視覺上是一行小字,點擊範圍用 ::after 往上和左右撐。不往下:會蓋到旅程名稱,點名稱就離開旅程了 -->
-          <NuxtLink
-            to="/"
-            class="relative inline-flex items-center gap-1 text-[0.625rem] leading-none text-muted-foreground
-                   after:absolute after:-inset-x-2 after:-top-4 after:-bottom-0.5"
-          >
-            <Icon name="lucide:plane-takeoff" size="11" />
-            <span>旅遊記帳</span>
-          </NuxtLink>
-          <ScSkeleton v-if="tripLoading" class="mt-1.5 h-4 w-32 bg-muted" />
-          <h1 v-else class="mt-0.5 truncate text-[0.9375rem] font-semibold tracking-tight text-foreground">
-            {{ tripName || tripFallback }}
-          </h1>
-        </div>
-
-        <UiAppButton
-          variant="ghost"
-          v-if="shareHref"
-          :icon="shareUi.icon"
-          :aria-label="shareUi.label"
-          :class="['shrink-0', 'px-3', 'text-xs', shareUi.tone]"
-          @click="copyShareLink"
-        >
-          {{ shareUi.short }}
-        </UiAppButton>
-      </div>
-    </header>
-
     <!-- ───────── 內容區 ───────── -->
-    <main :class="inTrip ? 'md:pl-60' : ''">
-      <!--
-        底部留白:有 tab bar 時要多留 tab 高度 + iOS 安全區,內容才不會被遮住。
-        md 以上 tab bar 隱藏,不需要那段留白。
-      -->
+    <main class="flex min-h-dvh flex-col" :class="inTrip && 'md:pl-55'">
+      <!-- 底部留白:手機要多留導覽列 + iOS 安全區,內容才不會被遮住 -->
       <div
-        class="mx-auto w-full max-w-2xl px-4 pt-4 md:max-w-4xl md:px-8 md:pt-8"
-        :class="inTrip ? 'pb-[calc(56px+var(--safe-b)+1.5rem)] md:pb-12' : 'pb-10'"
+        class="flex w-full flex-1 flex-col"
+        :class="inTrip
+          ? 'px-4 pt-3 pb-[calc(var(--tab-bar-h)+var(--safe-b)+1rem)] md:px-9 md:pt-7 md:pb-9'
+          : 'mx-auto max-w-2xl px-4 pt-4 pb-10 md:max-w-4xl md:px-8 md:pt-8'"
       >
         <slot />
       </div>
     </main>
 
     <!--
-      ───────── 手機:底部 tab bar ─────────
-      pb 是 iOS 底部安全區:home indicator 不要蓋住 tab。
-      六個 tab 要能塞進 320px 寬的機身,所以字級與內距都壓到下限,
-      而且 min-w-0 讓 flex 項目真的可以被壓縮(預設 auto 會撐開)。
+      ───────── 手機:底部導覽 ─────────
+      pb 是 iOS 底部安全區:home indicator 不要蓋住按鈕。
+      五格等寬,min-w-0 讓 320px 上也壓得進去。
     -->
     <nav
       v-if="inTrip"
       aria-label="旅程導覽"
-      class="fixed inset-x-0 bottom-0 z-30 border-t bg-card/90 pb-[var(--safe-b)] backdrop-blur-md md:hidden"
+      class="fixed inset-x-0 bottom-0 z-30 grid h-[calc(var(--tab-bar-h)+var(--safe-b))] grid-cols-5
+             items-center border-t bg-card px-1 pb-[var(--safe-b)] md:hidden"
     >
-      <div class="flex items-stretch">
+      <template v-for="item in tabs" :key="item?.to ?? 'new'">
         <NuxtLink
-          v-for="item in nav"
-          :key="item.to"
+          v-if="item"
           :to="item.to"
-          class="flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-px py-1.5
-                 text-[0.6875rem] leading-none whitespace-nowrap transition
-                 active:scale-[0.93] motion-reduce:transition-none motion-reduce:active:scale-100"
-          :class="isActive(item.to) ? 'font-semibold text-foreground' : 'text-muted-foreground'"
-          :aria-current="isActive(item.to) ? 'page' : undefined"
+          class="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 text-xs leading-none
+                 whitespace-nowrap transition active:scale-[0.93] motion-reduce:transition-none"
+          :class="isActive(item) ? 'font-bold text-primary' : 'text-muted-foreground'"
+          :aria-current="isActive(item) ? 'page' : undefined"
         >
-          <span
-            class="grid h-7 w-11 place-items-center rounded-full transition-colors motion-reduce:transition-none"
-            :class="isActive(item.to) ? 'bg-primary text-primary-foreground' : ''"
-          >
-            <Icon :name="item.icon" size="20" />
-          </span>
+          <Icon v-if="item.icon" :name="item.icon" size="1.375rem" />
           <span>{{ item.label }}</span>
         </NuxtLink>
-      </div>
+        <NuxtLink
+          v-else
+          :to="newTo"
+          aria-label="記一筆"
+          class="grid size-13.5 place-items-center justify-self-center rounded-full bg-primary text-primary-foreground
+                 shadow-md transition active:scale-[0.93] motion-reduce:transition-none"
+          :class="matches(newTo) && 'ring-4 ring-primary/25'"
+          :aria-current="matches(newTo) ? 'page' : undefined"
+        >
+          <Icon name="lucide:plus" size="1.75rem" />
+        </NuxtLink>
+      </template>
     </nav>
 
     <UiAppToaster :tab-bar="inTrip" />

@@ -247,7 +247,7 @@ defineExpose({ focus });
       :id="describedById"
       class="mt-1.5 flex items-start gap-1 text-xs text-debit"
     >
-      <Icon name="lucide:circle-alert" size="14" class="mt-px shrink-0" />
+      <Icon name="lucide:circle-alert" size="0.875rem" class="mt-px shrink-0" />
       <span>{{ error }}</span>
     </p>
     <p

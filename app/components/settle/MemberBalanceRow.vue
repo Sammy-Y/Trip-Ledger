@@ -8,9 +8,9 @@ import { formatMoney } from '~~/shared/money';
  *   > 0 = 應收,他先墊了錢,別人要還他 → credit(綠)
  *   < 0 = 應付,他要還別人            → debit(紅)
  *   = 0 = 已結清                     → 灰
- * 上色與 +/- 交給 <UiMoney signed> 統一處理,這裡不自己算顏色。
+ * 手機上寬度有限,正負號改用「應收 / 應付」兩個字講,比 +/- 好懂。
  *
- * bar 是相對長度(ratio),以該幣別最大絕對值為 100%:
+ * bar(只在電腦版畫)是相對長度(ratio),以該幣別最大絕對值為 100%:
  * 向右綠 = 應收、向左紅 = 應付,一眼就能看出誰墊得最多。
  *
  * ⚠️ **公費不會用這個元件。** 它不是人,「應收 / 應付」的語意套在它身上是錯的
@@ -42,8 +42,8 @@ const state = computed<'credit' | 'debit' | 'zero'>(() => {
 });
 
 const stateLabel = computed(() => ({
-  credit: '應收 · 別人要還他',
-  debit: '應付 · 他要還別人',
+  credit: '應收',
+  debit: '應付',
   zero: '已結清',
 }[state.value]));
 
@@ -63,22 +63,18 @@ const rowLabel = computed(() => {
 </script>
 
 <template>
-  <div class="px-4 py-3" :aria-label="rowLabel">
-    <div class="flex items-center gap-3">
-      <UiPersonAvatar :name="name" :tone="state === 'zero' ? 'neutral' : state" />
-
-      <div class="min-w-0 flex-1">
-        <p class="truncate text-sm leading-tight font-medium">{{ name }}</p>
-        <p class="mt-1 text-xs leading-none text-muted-foreground">
-          {{ stateLabel }}
-        </p>
-      </div>
-
-      <UiMoney :minor="netMinor" :currency="currency" signed />
+  <div class="py-1.5" role="group" :aria-label="rowLabel">
+    <!-- 名字太長就折行,金額整組掉到下一行靠右,不截斷 -->
+    <div class="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+      <span class="min-w-0 break-words">{{ name }}</span>
+      <span
+        class="tnum ml-auto font-semibold whitespace-nowrap"
+        :class="state === 'credit' ? 'text-credit' : state === 'debit' ? 'text-debit' : 'text-muted-foreground'"
+      >{{ stateLabel }} {{ formatMoney(Math.abs(netMinor), currency) }}</span>
     </div>
 
     <!-- 相對長度 bar。中線 = 0,右綠應收 / 左紅應付 -->
-    <div v-if="showBar" class="relative mt-2.5 h-1 rounded-full bg-muted" aria-hidden="true">
+    <div v-if="showBar" class="relative mt-1.5 h-1 rounded-full bg-muted max-lg:hidden" aria-hidden="true">
       <span class="absolute inset-y-0 left-1/2 w-px bg-border" />
       <span
         class="absolute inset-y-0 rounded-full"

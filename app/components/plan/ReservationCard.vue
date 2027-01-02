@@ -222,66 +222,91 @@ const linkLabel = computed(() => {
 });
 
 const dimmed = computed(() => props.reservation.status === 'cancelled');
+
+/**
+ * 已訂到的卡片換一種排法:清單已經用日期分組,右上角只放時刻;
+ * 下面一行講幾位、用誰的名字,標籤掉到最後。
+ */
+const isBooked = computed(() => props.reservation.status === 'booked');
+const bookedClock = computed(() => (bookedMs.value === null
+  ? null
+  : partsInZone(bookedMs.value, props.zoneOffsetMin).time));
+const partyLine = computed(() => [
+  partyText.value,
+  props.reservation.booking_name ? `訂位名字 ${props.reservation.booking_name}` : null,
+].filter(Boolean).join(' · '));
+
+/** 還沒開放的整張用提醒淡底,和其他卡片一眼分得開 */
+const notYetOpen = computed(() => state.value === 'upcoming' || state.value === 'soon');
 </script>
 
 <template>
   <ScCard
     as="article"
-    class="px-4 py-3.5"
-    :class="[dimmed && 'opacity-60', accented && 'shadow-[inset_3px_0_0_0_var(--warn)]']"
+    class="@container px-4 py-3.5"
+    :class="[
+      notYetOpen && 'border-warn-line bg-warn-surface',
+      state === 'open' && 'border-warn-line',
+      accented && 'shadow-[inset_3px_0_0_0_var(--warn)]',
+    ]"
   >
-    <div class="flex items-start gap-3">
-      <div class="min-w-0 flex-1">
-        <h3
-          class="text-[0.9375rem] leading-snug font-semibold wrap-anywhere text-foreground"
-          :class="dimmed ? 'line-through' : ''"
-        >
-          {{ reservation.name }}
-        </h3>
+    <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+      <h4
+        class="min-w-0 flex-1 basis-32 text-[0.9375rem] leading-snug font-semibold wrap-anywhere"
+        :class="[dimmed ? 'text-muted-foreground line-through' : notYetOpen ? 'text-warn' : 'text-foreground']"
+      >
+        {{ reservation.name }}
+      </h4>
 
-        <!-- 訂位資訊:訂到之後,「訂到哪一餐」比「什麼時候開放」重要,所以排前面 -->
-        <p v-if="bookedTime" class="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-          <span class="shrink-0 text-xs font-semibold">{{ tentative ? '想訂' : '訂位' }}</span>
-          <span class="tnum whitespace-nowrap font-semibold text-foreground">{{ bookedTime }}</span>
-          <span class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
-          <span v-if="bookedAltTime" class="tnum text-xs text-muted-foreground">· {{ bookedAltTime }}</span>
-        </p>
-
-        <p
-          v-if="reservation.booking_name || partyText"
-          class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground"
-        >
-          <span v-if="reservation.booking_name" class="inline-flex min-w-0 items-center gap-1">
-            <Icon name="lucide:user" size="12" class="shrink-0" />
-            <span class="min-w-0 wrap-anywhere">{{ reservation.booking_name }}</span>
-          </span>
-          <span v-if="partyText" class="inline-flex items-center gap-1">
-            <Icon name="lucide:users" size="12" class="shrink-0" />
-            {{ partyText }}
-          </span>
-        </p>
-
-        <!-- 開放時間。已訂到之後就退成小字,它的任務已經完成了 -->
-        <p
-          v-if="primaryTime"
-          class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
-          :class="mealSet ? 'text-xs' : 'text-sm'"
-        >
-          <span class="shrink-0 text-xs text-muted-foreground">開放</span>
-          <span class="tnum whitespace-nowrap text-foreground" :class="mealSet ? '' : 'font-medium'">{{ primaryTime }}</span>
-          <span v-if="!mealSet" class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
-          <span v-if="altTime && !mealSet" class="tnum text-xs text-muted-foreground">· {{ altTime }}</span>
-        </p>
-        <p v-else-if="!mealSet" class="mt-1 text-sm text-muted-foreground">
-          還沒填開放時間
-        </p>
-      </div>
-
-      <ScBadge :variant="pill.tone" class="py-1 font-semibold">
-        <Icon :name="pill.icon" size="13" class="shrink-0" />
+      <span v-if="isBooked && bookedClock" class="tnum shrink-0 text-[0.9375rem] leading-snug font-semibold">
+        {{ bookedClock }}
+      </span>
+      <ScBadge v-else-if="!isBooked" :variant="pill.tone" class="py-1 font-semibold">
+        <Icon :name="pill.icon" size="0.8125rem" class="shrink-0" />
         <span class="tnum">{{ pill.text }}</span>
       </ScBadge>
     </div>
+
+    <template v-if="isBooked">
+      <p v-if="partyLine" class="mt-1 text-[0.8125rem] wrap-anywhere text-muted-foreground">
+        {{ partyLine }}
+      </p>
+      <p v-if="bookedClock" class="tnum mt-0.5 text-xs text-muted-foreground">
+        {{ zoneLabel }}<template v-if="bookedAltTime"> · {{ bookedAltTime }}</template>
+      </p>
+    </template>
+
+    <!-- 想訂的 / 取消前訂過的時間:日期要一起印,清單沒有幫它分組 -->
+    <p v-else-if="bookedTime" class="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+      <span class="shrink-0 text-xs font-semibold">{{ tentative ? '想訂' : '訂位' }}</span>
+      <span class="tnum whitespace-nowrap font-semibold text-foreground">{{ bookedTime }}</span>
+      <span class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
+      <span v-if="bookedAltTime" class="tnum text-xs text-muted-foreground">· {{ bookedAltTime }}</span>
+    </p>
+
+    <p v-if="!isBooked && partyLine" class="mt-1 text-xs wrap-anywhere text-muted-foreground">
+      {{ partyLine }}
+    </p>
+
+    <!-- 開放時間。已訂到之後就退成小字,它的任務已經完成了 -->
+    <p
+      v-if="primaryTime"
+      class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
+      :class="mealSet ? 'text-xs' : 'text-sm'"
+    >
+      <span class="shrink-0 text-xs text-muted-foreground">開放</span>
+      <span class="tnum whitespace-nowrap text-foreground" :class="mealSet ? '' : 'font-medium'">{{ primaryTime }}</span>
+      <span v-if="!mealSet" class="text-xs text-muted-foreground">{{ zoneLabel }}</span>
+      <span v-if="altTime && !mealSet" class="tnum text-xs text-muted-foreground">· {{ altTime }}</span>
+    </p>
+    <p v-else-if="!mealSet && !isBooked" class="mt-1 text-sm text-muted-foreground">
+      還沒填開放時間
+    </p>
+
+    <ScBadge v-if="isBooked" variant="credit" class="mt-2 py-1 font-semibold">
+      <Icon :name="pill.icon" size="0.8125rem" class="shrink-0" />
+      {{ pill.text }}
+    </ScBadge>
 
     <UiNotice v-if="state === 'open'" variant="inline" tone="warn" class="mt-2">
       開放時間已經過了,狀態還是「待訂」。訂到了或放棄了,記得回來確認一下。
@@ -309,30 +334,30 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
         :href="reservation.url"
         target="_blank"
         rel="noopener noreferrer"
-        class="inline-flex min-h-11 items-center gap-1.5 rounded-lg pr-2 text-xs font-medium underline
+        class="-my-2.5 inline-flex min-h-11 items-center gap-1.5 rounded-lg pr-2 text-xs font-medium underline
                underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <Icon name="lucide:external-link" size="14" class="shrink-0" />
+        <Icon name="lucide:external-link" size="0.875rem" class="shrink-0" />
         <span class="max-w-[12rem] truncate">{{ linkLabel }}</span>
       </a>
 
       <span v-if="tentative" class="inline-flex items-center gap-1 text-xs text-muted-foreground">
-        <Icon name="lucide:bell" size="13" class="shrink-0" />
+        <Icon name="lucide:bell" size="0.8125rem" class="shrink-0" />
         {{ remindText }}
       </span>
 
       <span v-if="remindedAt" class="tnum inline-flex items-center gap-1 text-xs text-muted-foreground">
-        <Icon name="lucide:check" size="13" class="shrink-0" />
+        <Icon name="lucide:check" size="0.8125rem" class="shrink-0" />
         {{ remindedAt }}
       </span>
     </div>
 
     <!-- ── 動作 ── -->
-    <!-- 320 寬要把三顆排成一列:只收左右內距,文字留著 -->
+    <!-- 窄卡片(320 手機、1280 三欄)要把三顆排成一列:只收左右內距,文字留著 -->
     <div class="mt-2.5 flex flex-wrap items-center gap-1.5 border-t pt-2.5">
       <UiAppButton
         v-if="reservation.status !== 'booked'"
-        variant="outline" size="sm" icon="lucide:circle-check" class="max-[359px]:px-2" :disabled="busy"
+        variant="outline" size="sm" icon="lucide:circle-check" class="@max-[18rem]:px-2" :disabled="busy"
         @click="emit('book')"
       >
         我訂到了
@@ -340,7 +365,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
       <UiAppButton
         v-if="reservation.status === 'booked'"
-        variant="outline" size="sm" icon="lucide:calendar-cog" class="max-[359px]:px-2" :disabled="busy"
+        variant="outline" size="sm" icon="lucide:calendar-cog" class="@max-[18rem]:px-2" :disabled="busy"
         @click="emit('edit')"
       >
         改訂位
@@ -348,7 +373,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
       <UiAppButton
         v-if="reservation.status === 'pending'"
-        variant="plain" size="sm" icon="lucide:pencil" class="max-[359px]:px-2" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:pencil" class="@max-[18rem]:px-2" :disabled="busy"
         @click="emit('edit')"
       >
         編輯
@@ -356,7 +381,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
       <UiAppButton
         v-if="reservation.status !== 'cancelled'"
-        variant="plain" size="sm" icon="lucide:ban" class="ml-auto text-muted-foreground max-[359px]:px-2" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:ban" class="ml-auto text-muted-foreground @max-[18rem]:px-2" :disabled="busy"
         @click="emit('cancel')"
       >
         取消
@@ -364,7 +389,7 @@ const dimmed = computed(() => props.reservation.status === 'cancelled');
 
       <UiAppButton
         v-else
-        variant="plain" size="sm" icon="lucide:rotate-ccw" class="ml-auto max-[359px]:px-2" :disabled="busy"
+        variant="plain" size="sm" icon="lucide:rotate-ccw" class="ml-auto @max-[18rem]:px-2" :disabled="busy"
         @click="emit('reopen')"
       >
         改回待訂

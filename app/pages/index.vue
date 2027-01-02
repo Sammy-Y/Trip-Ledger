@@ -180,7 +180,7 @@ function subtitle(t: TripRow): string {
     <section :class="isLoggedIn ? 'pb-1' : 'pb-2 md:py-4'">
       <div class="flex items-center justify-between gap-3">
         <ScBadge variant="neutral" class="py-1">
-          <Icon name="lucide:luggage" size="14" />
+          <Icon name="lucide:luggage" size="0.875rem" />
           旅遊記帳 · 多人分帳
         </ScBadge>
         <!-- 登入後帳號的出入口收在這裡,不另外開一列 header -->
@@ -206,7 +206,7 @@ function subtitle(t: TripRow): string {
 
       <ul class="mt-5 space-y-2.5">
         <li v-for="point in HERO_POINTS" :key="point" class="flex items-start gap-2.5 text-sm">
-          <Icon name="lucide:check" size="16" class="mt-0.5 shrink-0 text-muted-foreground" />
+          <Icon name="lucide:check" size="1rem" class="mt-0.5 shrink-0 text-muted-foreground" />
           <span>{{ point }}</span>
         </li>
       </ul>

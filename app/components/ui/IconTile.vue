@@ -5,11 +5,11 @@
  *   <UiIconTile icon="lucide:piggy-bank" />
  *   <UiIconTile icon="lucide:check" tone="credit" size="lg" />
  *
- * 顏色只給金額 / 狀態語意;公費、分類這些用 neutral。
+ * 綠紅橘只給金額 / 狀態語意;公費這類用 neutral(主色淡底)。
  */
 withDefaults(defineProps<{
   icon: string;
-  /** 36 / 44 / 56px */
+  /** 2.25 / 2.75 / 3.5rem */
   size?: 'sm' | 'md' | 'lg';
   tone?: 'neutral' | 'credit' | 'warn' | 'debit';
 }>(), {
@@ -18,12 +18,12 @@ withDefaults(defineProps<{
 });
 
 const SIZE_CLASS = { sm: 'size-9', md: 'size-11', lg: 'size-14' } as const;
-const ICON_SIZE = { sm: '18', md: '20', lg: '24' } as const;
+const ICON_SIZE = { sm: '1.125rem', md: '1.25rem', lg: '1.5rem' } as const;
 const TONE_CLASS = {
-  neutral: 'bg-foreground/8 text-foreground',
-  credit: 'bg-credit/10 text-credit',
-  warn: 'bg-warn/10 text-warn',
-  debit: 'bg-debit/10 text-debit',
+  neutral: 'bg-primary-soft text-primary-soft-foreground',
+  credit: 'bg-credit-soft text-credit',
+  warn: 'bg-warn-soft text-warn',
+  debit: 'bg-debit-soft text-debit',
 } as const;
 </script>
 

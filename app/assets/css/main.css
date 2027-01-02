@@ -9,7 +9,9 @@
  * 定位：手機優先。這是旅行中站在店門口單手操作的工具，
  * 所以 tap target 至少 44px、主要動作放在拇指可及的下緣。
  *
- * 只有淺色。顏色只留給金錢語意(應收綠 / 應付紅 / 警告琥珀),其他一律中性色。
+ * 只有淺色。海藍(primary)= 可以按的東西與「目前在這裡」;
+ * 綠 / 紅 / 橘只給金錢語意(應收、公費剩餘 / 應付 / 提醒、還沒結清);
+ * cat-* 是支出分類標籤的淡色。不要在元件裡寫死色碼。
  */
 
 /*
@@ -70,11 +72,30 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-credit: var(--credit);
+  --color-credit-soft: var(--credit-soft);
   --color-credit-foreground: var(--credit-foreground);
   --color-debit: var(--debit);
+  --color-debit-soft: var(--debit-soft);
   --color-debit-foreground: var(--debit-foreground);
   --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-surface: var(--warn-surface);
+  --color-warn-line: var(--warn-line);
   --color-warn-foreground: var(--warn-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+  --color-cat-food: var(--cat-food);
+  --color-cat-food-soft: var(--cat-food-soft);
+  --color-cat-transit: var(--cat-transit);
+  --color-cat-transit-soft: var(--cat-transit-soft);
+  --color-cat-shopping: var(--cat-shopping);
+  --color-cat-shopping-soft: var(--cat-shopping-soft);
+  --color-cat-lodging: var(--cat-lodging);
+  --color-cat-lodging-soft: var(--cat-lodging-soft);
+  --color-cat-ticket: var(--cat-ticket);
+  --color-cat-ticket-soft: var(--cat-ticket-soft);
+  --color-cat-other: var(--cat-other);
+  --color-cat-other-soft: var(--cat-other-soft);
 
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
@@ -92,26 +113,44 @@
 
     --radius: 0.75rem;
 
-    /* 語意色票。 */
-    --background:             oklch(0.985 0 0);
-    --foreground:             oklch(0.205 0 0);
-    --card:                   oklch(1 0 0);
-    --card-foreground:        oklch(0.205 0 0);
-    --popover:                oklch(1 0 0);
-    --popover-foreground:     oklch(0.205 0 0);
-    --primary:                oklch(0.205 0 0);
-    --primary-foreground:     oklch(0.985 0 0);
-    --secondary:              oklch(0.965 0 0);
-    --secondary-foreground:   oklch(0.205 0 0);
-    --muted:                  oklch(0.965 0 0);
-    --muted-foreground:       oklch(0.50 0 0);
-    --accent:                 oklch(0.965 0 0);
-    --accent-foreground:      oklch(0.205 0 0);
+    /* 語意色票。中性色帶一點紫灰,海藍放在上面才跳得出來。 */
+    --background:             #f6f5f9;
+    --foreground:             #1c1b22;
+    --card:                   #ffffff;
+    --card-foreground:        #1c1b22;
+    --popover:                #ffffff;
+    --popover-foreground:     #1c1b22;
+    --primary:                #0369a1;
+    --primary-foreground:     #ffffff;
+    /* 選取中的導覽、頭像、重點區塊的淡底 */
+    --primary-soft:           color-mix(in srgb, var(--primary) 12%, white);
+    --primary-soft-foreground: var(--primary);
+    --secondary:              #eeecf4;
+    --secondary-foreground:   #1c1b22;
+    --muted:                  #eeecf4;
+    /* 在 muted / primary-soft 上也要 4.5:1,調淺之前先重算 */
+    --muted-foreground:       #6b6878;
+    --accent:                 #eeecf4;
+    --accent-foreground:      #1c1b22;
     --destructive:            oklch(0.53 0.2 27);
     --destructive-foreground: oklch(0.985 0 0);
-    --border:                 oklch(0.915 0 0);
-    --input:                  oklch(0.90 0 0);
-    --ring:                   oklch(0.55 0 0);
+    --border:                 #e7e5ee;
+    --input:                  #dcd9e6;
+    --ring:                   #0284c7;
+
+    /* 支出分類:深色字 + -soft 淡底,成對使用(見 lib/category.ts) */
+    --cat-food:          #9a3412;
+    --cat-food-soft:     #ffedd5;
+    --cat-transit:       #1e40af;
+    --cat-transit-soft:  #dbeafe;
+    --cat-shopping:      #86198f;
+    --cat-shopping-soft: #fae8ff;
+    --cat-lodging:       #155e75;
+    --cat-lodging-soft:  #cffafe;
+    --cat-ticket:        #3f6212;
+    --cat-ticket-soft:   #ecfccb;
+    --cat-other:         #3730a3;
+    --cat-other-soft:    #e0e7ff;
 
     /*
      * 應收 = 綠、應付 = 紅。分帳 App 的核心語意。
@@ -124,14 +163,32 @@
     --debit-foreground:       oklch(0.985 0 0);
     --warn:                   oklch(0.51 0.108 70);
     --warn-foreground:        oklch(0.985 0 0);
+    /* 頭像、標籤的淡底。不透明:疊在 bg-muted 的列上對比才不會掉到 4.5 以下 */
+    --credit-soft:            color-mix(in srgb, var(--credit) 10%, white);
+    --debit-soft:             color-mix(in srgb, var(--debit) 10%, white);
+    --warn-soft:              color-mix(in srgb, var(--warn) 10%, white);
+    /* 整張卡片的提醒底色與框。用 warn 直接調淡會變成米灰,看不出是提醒 */
+    --warn-surface:           #fff7ed;
+    --warn-line:              #fed7aa;
 
     --safe-b:                 env(safe-area-inset-bottom, 0px);
+    /* 手機底部導覽的高度(不含安全區)。要閃開它的東西(送出鈕、toast)都用這個 */
+    --tab-bar-h:              4.25rem;
   }
 
   /* shadcn 元件假設「沒指定顏色的 border」就是 hairline */
   * { @apply border-border outline-ring; }
 
-  html { -webkit-text-size-adjust: 100%; }
+  /*
+   * 字級隨視窗寬度微幅放大(整站用 rem,版面跟著一起縮放)。
+   * 下限是 100% 而不是更小:根字級小於 16px 的話,手機上 min-h-11 會不到 44px,
+   * 輸入框小於 16px 時 iOS 還會自動放大畫面。上限 112.5%(18px):再大使用者嫌字太大。
+   * 用 % 不用 px,瀏覽器裡調過字級的人照樣有效。
+   */
+  html {
+    -webkit-text-size-adjust: 100%;
+    font-size: clamp(100%, 0.45vw + 59.375%, 112.5%);
+  }
   body {
     background: var(--background);
     color: var(--foreground);

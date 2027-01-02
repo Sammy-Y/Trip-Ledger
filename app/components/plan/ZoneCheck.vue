@@ -13,7 +13,7 @@ defineProps<{
 <template>
   <div class="rounded-xl bg-muted p-3">
     <p class="mb-2 flex items-center gap-1.5 text-xs font-semibold text-foreground">
-      <Icon name="lucide:globe" size="14" class="shrink-0" />
+      <Icon name="lucide:globe" size="0.875rem" class="shrink-0" />
       確認一下時間對不對
     </p>
 

@@ -39,7 +39,7 @@ Nuxt 4 · TypeScript · Cloudflare Workers · D1
 - **誰墊錢 vs 誰受益分開** — 一筆支出可以是「喧刷卡付了 6,274,但實際是民用 3,857、喧用 2,417」
 - **算出誰要給誰多少錢** — 淨額 + 貪婪法減少轉帳筆數
 - **逐幣別分開結算** — 台幣一組、日幣一組,絕不相加
-- **雙軌帳本** — 共同花費(要分攤)與個人花費(只算自己),最後給你「我自己合計多少」
+- **雙軌帳本** — 共同花費(要分攤)與個人花費(只算自己),最後算得出「每個人合計多少」
 - **結算回合** — 「今晚先把今天的帳結掉」,下次只列還沒結的明細。
   但**金額一律用整趟重算**,不是只算未結的那幾筆 —— 理由見下方,那是這個功能的核心
 - **公費(common pot)** — 大家先各拿一筆錢出來,吃飯直接從公費付。結算時算出公費該退誰多少
@@ -132,27 +132,33 @@ app/
   pages/
     index.vue                 旅程列表（首頁）
     login.vue                 ★ 登入 / 註冊（一頁兩用）
-    t/[trip]/overview.vue     ★ 總覽：公費剩餘 / 總花費 / 每人合計 / 投入・退還
-    t/[trip]/index.vue        支出列表（可收合、可篩選、可依金額排序）
+    t/[trip]/overview.vue     ★ 總覽：四格重點數字 + 每人花費 / 最近支出 / 公費 / 錢包（手機用分頁切換）
+    t/[trip]/index.vue        支出列表（全部 / 共同 / 個人，可篩選、排序；明細在右欄，手機從底部滑出）
     t/[trip]/new.vue          記一筆（送出後留在本頁,清掉金額與說明、保留幣別/付款人/分攤,可以連續記）
     t/[trip]/settle.vue       ★ 誰欠誰多少 + 結算回合（預覽 / 關閉 / 歷史 / 撤銷）
-    t/[trip]/plan.vue         預約 + 訂位
+    t/[trip]/plan.vue         行程與預約（訂位開放提醒 + 已訂到的）
     t/[trip]/members.vue      成員（可改名 / 刪除）+ 公費 + 分享連結
+    t/[trip]/more.vue         手機「更多」：行程與預約 / 成員 / 換匯紀錄 / 分享
   components/
-    expense/  ExpenseForm · PayerEditor · SplitEditor · ExpenseRow · ExpenseDetail
+    expense/  ExpenseForm · PayerEditor · SplitEditor · EntrySummary
+              ExpenseRow · ExpenseDetail · Actions · Filters · Summary · CategoryTag
+    overview/ 總覽的各張卡：CashTile · Tabs · People · Transfers · Recent · Upcoming · Amount
+    pot/      公費：Panel · MoveSheet（投入 / 退還）· LogSheet（金流紀錄）
     settle/   TransferCard · TransferSummary · MemberBalanceRow
-              RoundPanel ★ · RoundItemList · RoundTransferList · RoundHistoryCard · RepaymentList
-    fx/       ExchangeSheet · WalletSection
+              RoundAction ★ · RoundItemList · RoundTransferList · RoundHistoryCard · RepaymentList
+    fx/       WalletSection · WalletBlock · ExchangeSheet · ReconcileSheet
     plan/     ReservationCard · ZoneCheck
     shadcn/   shadcn-vue 的產生檔,<ScXxx>
     ui/       共用元件,<UiXxx>:AppButton · AppField · AppSelect · AmountInput
               DatePicker · TimePicker · Segmented · QuickChips · ToggleRow · Disclosure
               AppSheet · ConfirmSheet · Notice · AppToaster
-              SectionHeader · FieldGroup · StatRow · IconTile · PersonAvatar
+              PageHeader · Panel · StatTile · SectionHeader · FieldGroup · StatRow · IconTile · PersonAvatar
               Money · EmptyState · LoadingBlock
-  lib/          date · expense · split · transfer-text · confirm-snapshot · utils（要自己 import）
+  lib/          date · expense · category · split · transfer-text · confirm-snapshot
+                cash-left · reconcile · utils（要自己 import）
   composables/  useApi · useTrip · useTripId · usePushSubscription
-                useAuth · useEntryDefaults · useShareText · useToast
+                useAuth · useEntryDefaults · useShareText · useShareLink
+                useTripName · useToast
   service-worker/sw.ts        自訂 SW：接收推播,再打 POST /api/push/notices 取內容
   assets/css/main.css         設計系統（token,只有淺色）
 
@@ -468,7 +474,7 @@ reservations            預約：opens_at_utc（何時開放搶）+ booked_for_u
 1. 「成員」頁 → 建立公費(預設就叫「公費」,可以改名)
 2. 「總覽」頁 →「投入公費」:**勾選這次有拿錢出來的人,幣別和金額只填一次**
    (預設全選,少數不參與的取消勾選就好)
-3. 記帳時勾「這筆從公費付」 → 付款人自動設成公費、自動由**全體真人成員**均分
+3. 記帳時在「誰付的錢」點最後那顆「公費」 → 付款人自動設成公費、自動由**全體真人成員**均分
    (公費不進分攤名單,送進去 server 會 `400`)
 4. 「總覽」頁隨時看剩多少、誰出了多少;最後用「退還」把剩的分回去(同樣是勾選式的)
 
@@ -902,7 +908,7 @@ node scripts/import-excel.mjs http://localhost:3000
   ✔ settle
   ✔ money
   ...
-全部 20 個測試檔通過。
+全部 19 個測試檔通過。
 ```
 
 </details>
@@ -924,7 +930,7 @@ node scripts/import-excel.mjs http://localhost:3000
 全部**零依賴** —— 用 `node --experimental-strip-types` 直接跑,不需要 vitest 或任何 test runner。
 
 ```bash
-pnpm test           # 20 個單元測試檔（不需要 dev server）       702 項 + fuzz
+pnpm test           # 19 個單元測試檔（不需要 dev server）       681 項 + fuzz
 pnpm test:api       # API 整合測試（需要 dev server）
 pnpm test:features  # 只跑公費 / 成員 / 手續費 / 訂位那一支         143 項
 pnpm test:rounds    # 只跑結算回合那一支（需要 dev server）        406 項
@@ -962,9 +968,8 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | `sql-safety.test.ts` | 2 | **掃描原始碼**,把 SQL 插值 / 串接 / 動態子句本身當失敗 |
 | `schema-types.test.ts` | 26 | `schema.sql` ↔ `shared/types.ts` 欄位一致 |
 | `cron-config.test.ts` | 8 | `nuxt.config.ts` ↔ `wrangler.jsonc` 的 cron 同步 |
-| `vue-compile.test.mjs` | 123 | 所有 SFC 實際編譯 |
+| `vue-compile.test.mjs` | 139 | 所有 SFC 實際編譯 |
 | `app-lib.test.ts` | 47 | `app/lib` 的純函式:裝置時區的日期、佔位說明、剩下的平分、結算確認框的快照比對 |
-| `me.test.ts` | 37 | 「我是誰」:localStorage 讀回來的壞資料、成員離開後重新詢問、公費不是人、只有一個人就不問 |
 | `reconcile.test.ts` | 40 | 盤點:少了 / 多了 / 一樣的方向、日幣不收小數、補記那筆的 payload |
 | `cash-left.test.ts` | 12 | 記完現金支出那句「還剩多少」:刷卡與多人合付不講、負數的說法 |
 | `settle.fuzz.ts` | 20000 | 隨機案例:全部歸零、不漏帳、轉帳 ≤ n−1 筆 |
@@ -1039,8 +1044,16 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 
 **只有淺色。** 不寫 `dark:`、不寫 `prefers-color-scheme`。產生檔裡帶的 `dark:` class
 在 `main.css` 被改成只認 `.dark`,而我們永遠不加那個 class。
-外觀是近白底、白卡片、1px 細邊框、幾乎不用陰影,層次靠字級與留白。
+外觀是淡灰紫底、白卡片、1px 細邊框、幾乎不用陰影,主色是海藍;層次靠字級與留白。
 可點的東西至少 44px。
+
+**版面**:
+
+- 手機(< 768)單欄,底部導覽是 總覽 / 支出 / ＋ / 結算 / 更多;成員、行程與預約、換匯紀錄、分享收在「更多」。
+- 768 以上是側邊欄 + 填滿視窗的內容;**1280 以上固定三欄、欄底對齊**(`xl:grid-cols-3`,
+  每欄最後一張卡片 `grow`)。不要用 `auto-fit`:大螢幕會變成五張高低不一的卡片擠一排。
+- 整站字級隨視窗寬度從 16px 微幅放大到 18px(`main.css` 的 `html`),所以尺寸一律用 rem,
+  圖示也是(`<Icon size="1.125rem">`),不要寫死 px。
 
 **Token**(定義在 `app/assets/css/main.css`):
 
@@ -1049,14 +1062,17 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | `bg-background` `text-foreground` | 頁面底色、內文 |
 | `bg-card` | 卡片 |
 | `bg-muted` `text-muted-foreground` | 次要底色、次要文字 |
-| `bg-primary` `text-primary-foreground` | 墨色,只給主要按鈕與選取狀態 |
+| `bg-primary` `text-primary-foreground` | 海藍,主要按鈕、選取狀態、進度條、最重要的那個數字 |
+| `bg-primary-soft` `text-primary-soft-foreground` | 主色淡底:導覽的目前頁、頭像、摘要卡 |
 | `border` `border-input` `ring-ring` | 邊框、輸入框邊框、focus 外框 |
-| `text-credit` `bg-credit/10` | 應收(綠) |
-| `text-debit` `bg-debit/10` | 應付(紅) |
-| `text-warn` `bg-warn/10` | 警示(琥珀) |
+| `text-credit` `bg-credit-soft` | 應收(綠) |
+| `text-debit` `bg-debit-soft` | 應付(紅) |
+| `text-warn` `bg-warn-soft` | 警示(琥珀);整張提醒卡用 `bg-warn-surface` `border-warn-line` |
+| `text-cat-*` `bg-cat-*-soft` | 支出分類的淡色標籤,成對使用(對照在 `app/lib/category.ts`) |
 | `bg-destructive` | 刪除這類無法復原的動作 |
 
-彩色只留給金額與狀態語意;公費圖示、分類標籤用中性色。
+綠 / 紅 / 橘只給金額與狀態語意,主色刻意避開這三個色系;分類另有自己的淡色。
+改任何一個顏色之前先重算對比,文字要有 4.5:1。
 
 **元件分兩層:**
 
@@ -1083,11 +1099,14 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 | 收合 | `UiDisclosure` |
 | 底部面板 / 確認對話框 | `UiAppSheet` / `UiConfirmSheet` |
 | 留在畫面上的提示 | `UiNotice` |
+| 整頁標題(唯一的 h1,手機版含旅程名與返回) | `UiPageHeader` |
 | 區塊標題、「名稱 + 金額」的一列 | `UiSectionHeader`、`UiStatRow` |
+| 一格重點數字 | `UiStatTile` |
 | 頭像、圖示色塊、金額 | `UiPersonAvatar`、`UiIconTile`、`UiMoney` |
-| 卡片 | `<ScCard>`(只有外框,padding 自己給;`as` 指定標籤) |
+| 卡片區塊 | `UiPanel`(標題 + 右側動作 + 內距;`grow` 撐到欄底);只要外框時用 `<ScCard>` |
 | 空狀態、骨架 | `UiEmptyState`、`UiLoadingBlock` |
-| 筆數、分類標籤 | `<ScBadge variant="neutral">` |
+| 支出分類 | `ExpenseCategoryTag`(單字方塊或膠囊) |
+| 筆數 | `<ScBadge variant="neutral">` |
 
 - **toast 一律用 `useToast()`**,不直接碰 vue-sonner;`UiAppToaster` 只掛在 layout。
   toast 在面板底下,面板裡的錯誤要用 `UiNotice`。
@@ -1100,9 +1119,9 @@ pnpm test:edit      # 只跑編輯支出那一支（需要 dev server）        
 
 | 位置 | 值 |
 |---|---|
-| `nuxt.config.ts` 的 `theme-color` meta | `--background` 的 hex(`#fafafa`) |
+| `nuxt.config.ts` 的 `theme-color` meta | `--background` 的 hex(`#f6f5f9`) |
 | `nuxt.config.ts` 的 manifest `theme_color` / `background_color` | 同上 |
-| `scripts/gen-icons.mjs` 的 `INK` | `--primary`(`#171717`);改完要重跑,重新產生 `public/` 的圖示 |
+| `scripts/gen-icons.mjs` 的 `INK` | `--primary`(`#0369a1`);改完要重跑,重新產生 `public/` 的圖示 |
 
 ---
 
@@ -1399,14 +1418,14 @@ CRUD 與 2–10 人結算是微秒級,沒問題。**不要在 Worker 裡跑 OCR*
 - [x] **成員改名 / 刪除**(有帳的擋住,見 `members/[id].delete.ts`)
 - [x] 支出列表可依金額排序(同幣別內)
 - [x] 國外交易手續費可自訂(預設 1.5%)
-- [x] **結算頁接上回合 UI** — `settle.vue` + `settle/RoundPanel` ·
+- [x] **結算頁接上回合 UI** — `settle.vue` + `settle/RoundAction` ·
       `RoundItemList` · `RoundTransferList` · `RoundHistoryCard`:
       本次要結算的明細、關閉本輪、結算歷史、展開某一輪的明細、撤銷。
       公費的腿在畫面上一律沒有按鈕,而蓋章的支出叫「已列入第 N 次結算」**不是「已結清」**
 - [ ] **行程表** — 原 Excel 的「行程」「景點美食」「必買必逛」「行李清單」四張表**還沒有對應功能**,
       資料庫也沒有能放的表(見下方 Project Status)
 - [ ] 實際部署到 Cloudflare
-- [ ] 手機斷點驗證 —— 底部 tab bar 現在有 **6 個**,320px 機身要親眼確認
+- [x] 手機斷點驗證 —— 底部導覽四格 + 中間的「記一筆」,320 / 375 都實際截圖看過(無頭 Chrome,不是真機)
 - [ ] 預約的刪除(目前只能標成已取消)
 
 ## Project Status
@@ -1416,8 +1435,8 @@ CRUD 與 2–10 人結算是微秒級,沒問題。**不要在 Worker 裡跑 OCR*
 - 原始 Excel 40 筆支出 + 5 筆預訂全數匯入(`40 成功 / 0 失敗`、`預訂 5/5`),
   四個合計欄與 Excel 摘要區完全吻合
   (共同 台幣 45,902 / 日幣 148,863;個人 台幣 −2,062 / 日幣 99,952)
-- **702 項單元測試 + 1533 項 API 整合測試 + 20,000 筆 fuzz** 全綠
-  (`pnpm test` 的 20 個測試檔全部執行完才回報,見 Bugs Fixed)
+- **681 項單元測試 + 1533 項 API 整合測試 + 20,000 筆 fuzz** 全綠
+  (`pnpm test` 的 19 個測試檔全部執行完才回報,見 Bugs Fixed)
 - 公費的不變量(剩餘 = −淨額)由兩條獨立計算路徑交叉驗證
 - **結算回合的兩個範圍**(算術 = 整趟 / 明細 = 未標記)由 `test/ledger.test.ts` 與
   `test/api.rounds.test.ts` 兩層守住,含「公費墊款後不會重複要錢」與
@@ -1468,7 +1487,7 @@ CRUD 與 2–10 人結算是微秒級,沒問題。**不要在 Worker 裡跑 OCR*
   (明細是未結的那幾筆、金額是整趟重算),文案有沒有把這件事講清楚
   只有真的看過才知道。看不懂的話使用者會自己去加總、發現對不起來,然後不敢信任這個 App
 - Web Push 沒對真實 iOS 裝置測過
-- **手機斷點沒驗證** —— 底部 tab bar 現在有 6 個,請把視窗拉到 320–400px 確認沒有擠爆
+- **版面只在無頭 Chrome 看過**(320 / 375 / 1440 / 2560),iOS 真機的安全區與鍵盤遮擋沒驗過
 
 **不在範圍內**
 

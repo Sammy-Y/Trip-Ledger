@@ -24,7 +24,7 @@ type Size = 'sm' | 'md' | 'lg';
 
 const props = withDefaults(defineProps<{
   /**
-   * primary = 實心墨色(頁面主要動作);ghost / secondary = 淡底的次要動作;
+   * primary = 實心主色(頁面主要動作,一張卡片只放一顆);ghost / secondary = 淡底的次要動作;
    * outline = 只有框線;destructive = 紅色;link = 文字連結;plain = 全透明;
    * plain-destructive = 全透明的紅字(列表每一列的刪除,實心紅太重)
    */
@@ -118,13 +118,13 @@ const NuxtLinkComponent = resolveComponent('NuxtLink');
       v-if="loading"
       name="lucide:loader-circle"
       class="shrink-0 animate-spin"
-      :size="iconOnly ? '20' : '18'"
+      :size="iconOnly ? '1.25rem' : '1.125rem'"
     />
     <Icon
       v-else-if="icon"
       :name="icon"
       class="shrink-0"
-      :size="iconOnly ? '20' : '18'"
+      :size="iconOnly ? '1.25rem' : '1.125rem'"
     />
     <span v-if="!iconOnly" class="truncate"><slot /></span>
   </ScButton>

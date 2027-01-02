@@ -17,7 +17,7 @@ const tripId = useTripId();
 const api = useApi();
 const toast = useToast();
 
-useHead({ title: '預約清單 — 旅遊記帳' });
+useHead({ title: '行程與預約 — 旅遊記帳' });
 
 // ── 固定偏移時區 ────────────────────────────────────────────
 const ZONES = [
@@ -136,9 +136,27 @@ const cancelled = computed(() =>
     .filter(x => x.r.status === 'cancelled')
     .sort((a, b) => (a.ms ?? Number.MAX_SAFE_INTEGER) - (b.ms ?? Number.MAX_SAFE_INTEGER)));
 
+/** 已訂到的按日期分組(依目前顯示的時區);沒填時間的排最後一組 */
+const bookedDays = computed(() => {
+  const thisYear = partsInZone(now.value, displayZone.value.offsetMin).year;
+  const days: Array<{ label: string; rows: Row[] }> = [];
+  for (const row of booked.value) {
+    let label = '還沒填訂位時間';
+    if (row.bookedMs !== null) {
+      const p = partsInZone(row.bookedMs, displayZone.value.offsetMin);
+      label = `${p.year === thisYear ? '' : `${p.year}/`}${p.month}/${p.day}(${p.weekday})`;
+    }
+    const last = days.at(-1);
+    if (last?.label === label) last.rows.push(row);
+    else days.push({ label, rows: [row] });
+  }
+  return days;
+});
+
 const hasAny = computed(() => reservations.value.length > 0);
 const hasDated = computed(() => rows.value.some(x => x.ms !== null));
 const pendingCount = computed(() => upcoming.value.length + undated.value.length);
+const todoCount = computed(() => openNow.value.length + pendingCount.value);
 
 /** 「下一個」的倒數,放在頁首讓人一眼看到最緊急的是哪一筆。 */
 const nextUp = computed(() => {
@@ -157,6 +175,10 @@ const nextUp = computed(() => {
 
 // ── 推播提醒 ────────────────────────────────────────────────
 const push = usePushSubscription(tripId);
+
+/** xl 以下推播卡只留一行標題,說明點了才展開,第一屏才看得到預約 */
+const pushOpen = ref(false);
+const cancelledOpen = ref(false);
 
 interface PushUi {
   icon: string;
@@ -556,233 +578,293 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
 </script>
 
 <template>
-  <div>
+  <div class="flex flex-1 flex-col gap-3 md:gap-5">
     <!-- ───────── 頁首 ───────── -->
-    <header class="mb-4">
-      <UiSectionHeader as="h1" title="預約" />
-      <p class="mt-1.5 max-w-prose text-sm leading-relaxed text-muted-foreground">
-        日本熱門餐廳大多是<strong class="font-medium text-foreground">每月 1 號中午 12:00</strong>開放下兩個月的座位,
-        錯過那一分鐘就吃不到。把開放時間記在這裡,到時候讓它提醒你。
-      </p>
-
-      <div v-if="hasAny" class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span class="text-muted-foreground">
-          <span class="tnum font-semibold text-foreground">{{ pendingCount }}</span> 筆待訂
-        </span>
-        <span v-if="openNow.length" class="tnum text-warn">
-          {{ openNow.length }} 筆已開放待確認
-        </span>
-        <span v-if="nextUp" class="min-w-0 wrap-anywhere text-muted-foreground">
-          下一個 · {{ nextUp.name }}
-          <span class="tnum font-semibold text-foreground">還有 {{ nextUp.left }}</span>
-        </span>
-      </div>
-    </header>
-
-    <!-- ───────── 推播提醒 ───────── -->
-    <ScCard as="section" class="mb-4 p-4">
-      <div class="flex items-start gap-3">
-        <!-- key:@nuxt/icon 在圖示載完前換名字,會把舊圖寫進新名字的 CSS(整頁的鈴鐺都變成斜線) -->
-        <UiIconTile :key="pushUi.icon" :icon="pushUi.icon" :tone="pushUi.tone" size="sm" />
-
-        <div class="min-w-0 flex-1">
-          <h2 class="text-sm leading-snug font-semibold">
-            {{ pushUi.title }}
-          </h2>
-          <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
-            {{ pushUi.body }}
-          </p>
-
-          <ol
-            v-if="pushUi.steps"
-            class="mt-2.5 flex flex-col gap-1.5 text-xs leading-relaxed text-muted-foreground"
-          >
-            <li v-for="(step, i) in pushUi.steps" :key="i" class="flex items-start gap-2">
-              <span
-                class="tnum mt-px grid size-4 shrink-0 place-items-center rounded-full bg-muted text-[0.625rem] font-semibold text-foreground"
-              >{{ i + 1 }}</span>
-              <span>{{ step }}</span>
-            </li>
-          </ol>
-
-          <UiAppButton
-            v-if="pushUi.action"
-            variant="outline"
-            size="sm"
-            class="mt-3"
-            icon="lucide:bell"
-            :loading="push.busy.value"
-            @click="push.subscribe()"
-          >
-            {{ pushUi.action }}
-          </UiAppButton>
-
-          <UiNotice v-if="push.error.value" variant="inline" tone="debit" class="mt-2">
-            {{ push.error.value }}
-          </UiNotice>
+    <UiPageHeader title="行程與預約" :back="`/t/${tripId}/more`">
+      <!-- v-if 放在 slot 上:沒有預約時連外層的空 div 都不畫,頁首高度才和其他頁一樣 -->
+      <template v-if="hasAny" #default>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs md:mt-1.5">
+          <span class="text-muted-foreground">
+            <span class="tnum font-semibold text-foreground">{{ pendingCount }}</span> 筆待訂
+          </span>
+          <span v-if="openNow.length" class="tnum text-warn">
+            {{ openNow.length }} 筆已開放待確認
+          </span>
+          <span v-if="nextUp" class="min-w-0 wrap-anywhere text-muted-foreground">
+            下一個 · {{ nextUp.name }}
+            <span class="tnum font-semibold text-foreground">還有 {{ nextUp.left }}</span>
+          </span>
         </div>
-      </div>
-    </ScCard>
+      </template>
+    </UiPageHeader>
 
-    <!-- ───────── 新增 + 顯示時區 ───────── -->
-    <div class="mb-4 flex flex-wrap items-center gap-2">
-      <UiAppButton
-        icon="lucide:plus"
-        class="flex-1 md:flex-none"
-        @click="openSheet()"
-      >
-        新增預約
-      </UiAppButton>
-
-      <UiSegmented
-        v-if="hasDated"
-        class="ml-auto w-36!"
-        aria-label="時間顯示時區"
-        :model-value="displayZone.id"
-        :options="ZONES.map(z => ({ value: z.id, label: z.short }))"
-        @update:model-value="(v) => (displayZoneId = v)"
-      />
-    </div>
-
-    <UiNotice v-if="loadError || loadErrorOverride" tone="debit" class="mb-3">
+    <!-- 還沒拿到任何資料就失敗的,在清單的位置講(下面那張卡),這條只管「更新失敗」 -->
+    <UiNotice v-if="(loadError && hasAny) || loadErrorOverride" tone="debit">
       {{ loadError || loadErrorOverride }}
       <template v-if="loadError" #action>
         <UiAppButton size="sm" variant="outline" @click="listState.refresh()">重新載入</UiAppButton>
       </template>
     </UiNotice>
 
-    <!-- ───────── 清單 ───────── -->
-    <UiLoadingBlock v-if="loading" :rows="3" label="預約清單載入中" />
+    <!--
+      xl 三欄:要處理的 / 已訂到 / 右欄(上:新增、推播、時區;下:已取消、說明)。
+      右欄拆成上下兩塊,手機和 lg 才能把操作放在清單前面、說明放在後面,DOM 仍只有一份。
+    -->
+    <div
+      class="grid flex-1 grid-cols-1 content-start items-stretch gap-3 md:gap-5 lg:grid-cols-2
+             xl:grid-cols-3 xl:grid-rows-[auto_1fr] xl:content-stretch"
+    >
+      <div class="flex min-w-0 flex-col gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-3 xl:row-start-1 xl:gap-5">
+        <div class="flex flex-wrap items-center gap-2 xl:flex-col xl:items-stretch xl:gap-5">
+          <UiAppButton icon="lucide:plus" class="flex-1 md:flex-none" @click="openSheet()">
+            新增預約
+          </UiAppButton>
 
-    <!-- 載入失敗時不說「還沒有」:使用者會以為資料不見了 -->
-    <ScCard v-else-if="!hasAny && !loadError">
-      <UiEmptyState
-        icon="lucide:calendar-clock"
-        title="還沒有要搶的預約"
-        description="先把想吃的店和開放訂位的時間記下來。開放前這裡會推一則通知給你,不用自己一直算日子。"
+          <div
+            v-if="hasDated"
+            class="ml-auto flex items-center xl:ml-0 xl:flex-col xl:items-stretch xl:gap-3 xl:rounded-2xl xl:border xl:bg-card xl:px-5.5 xl:py-5"
+          >
+            <h2 class="text-base leading-snug font-bold max-xl:sr-only">時間顯示時區</h2>
+            <UiSegmented
+              class="w-36! xl:w-full!"
+              aria-label="時間顯示時區"
+              :model-value="displayZone.id"
+              :options="ZONES.map(z => ({ value: z.id, label: z.short }))"
+              @update:model-value="(v) => (displayZoneId = v)"
+            />
+          </div>
+        </div>
+
+        <!-- ───────── 推播提醒 ───────── -->
+        <UiPanel class="max-xl:gap-2! max-xl:py-2.5!">
+          <div class="flex items-center gap-3">
+            <!-- key:@nuxt/icon 在圖示載完前換名字,會把舊圖寫進新名字的 CSS(整頁的鈴鐺都變成斜線) -->
+            <UiIconTile :key="pushUi.icon" :icon="pushUi.icon" :tone="pushUi.tone" size="sm" class="max-[359px]:hidden" />
+            <h2 class="min-w-0 flex-1 text-sm leading-snug font-semibold">
+              <button
+                type="button"
+                class="flex min-h-11 w-full items-center gap-1 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 xl:hidden"
+                :aria-expanded="pushOpen"
+                aria-controls="push-detail"
+                @click="pushOpen = !pushOpen"
+              >
+                <span class="min-w-0">{{ pushUi.title }}</span>
+                <Icon
+                  name="lucide:chevron-down" size="1rem" aria-hidden="true"
+                  class="shrink-0 text-muted-foreground" :class="pushOpen && 'rotate-180'"
+                />
+              </button>
+              <span class="max-xl:hidden">{{ pushUi.title }}</span>
+            </h2>
+            <UiAppButton
+              v-if="pushUi.action"
+              variant="outline" size="sm" class="shrink-0 xl:hidden"
+              :loading="push.busy.value"
+              @click="push.subscribe()"
+            >
+              {{ pushUi.action }}
+            </UiAppButton>
+          </div>
+
+          <div id="push-detail" class="flex flex-col gap-2.5" :class="!pushOpen && 'max-xl:hidden'">
+            <p class="text-xs leading-relaxed text-muted-foreground">
+              {{ pushUi.body }}
+            </p>
+            <ol v-if="pushUi.steps" class="flex flex-col gap-1.5 text-xs leading-relaxed text-muted-foreground">
+              <li v-for="(step, i) in pushUi.steps" :key="i" class="flex items-start gap-2">
+                <span
+                  class="tnum mt-px grid size-4 shrink-0 place-items-center rounded-full bg-muted text-[0.625rem] font-semibold text-foreground"
+                >{{ i + 1 }}</span>
+                <span>{{ step }}</span>
+              </li>
+            </ol>
+          </div>
+
+          <UiAppButton
+            v-if="pushUi.action"
+            variant="outline" size="sm" icon="lucide:bell" class="self-start max-xl:hidden"
+            :loading="push.busy.value"
+            @click="push.subscribe()"
+          >
+            {{ pushUi.action }}
+          </UiAppButton>
+
+          <UiNotice v-if="push.error.value" variant="inline" tone="debit">
+            {{ push.error.value }}
+          </UiNotice>
+        </UiPanel>
+      </div>
+
+      <!-- ───────── 清單 ───────── -->
+      <UiPanel v-if="loading" class="lg:col-span-2 xl:col-start-1 xl:row-span-2 xl:row-start-1">
+        <UiLoadingBlock :rows="3" variant="plain" label="預約清單載入中" />
+      </UiPanel>
+
+      <!-- 載入失敗時不說「還沒有」:使用者會以為資料不見了 -->
+      <UiPanel
+        v-else-if="!hasAny && loadError"
+        class="justify-center lg:col-span-2 xl:col-start-1 xl:row-span-2 xl:row-start-1"
       >
-        <UiAppButton icon="lucide:plus" @click="openSheet()">
-          新增第一筆預約
-        </UiAppButton>
-      </UiEmptyState>
-    </ScCard>
+        <UiEmptyState icon="lucide:triangle-alert" title="預約清單載入失敗" :description="loadError">
+          <UiAppButton variant="outline" icon="lucide:refresh-cw" @click="listState.refresh()">
+            重新載入
+          </UiAppButton>
+        </UiEmptyState>
+      </UiPanel>
 
-    <div v-else-if="hasAny" class="flex flex-col gap-6">
-      <section v-if="openNow.length">
-        <UiSectionHeader
-          class="mb-2.5" size="xs" tone="warn" icon="lucide:alarm-clock"
-          title="已開放,待確認" :count="openNow.length"
-        />
-        <div class="flex flex-col gap-2.5">
-          <PlanReservationCard
-            v-for="row in openNow"
-            :key="row.r.id"
-            :reservation="row.r"
-            :now="now"
-            :zone-label="displayZone.label"
-            :zone-offset-min="displayZone.offsetMin"
-            :alt-zone-label="altZone.short"
-            :alt-zone-offset-min="altZone.offsetMin"
-            :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r, 'book')"
-            @edit="openBookSheet(row.r, 'edit')"
-            @cancel="setStatus(row.r, 'cancelled')"
-            @reopen="setStatus(row.r, 'pending')"
-          />
-        </div>
-      </section>
+      <UiPanel
+        v-else-if="!hasAny"
+        class="justify-center lg:col-span-2 xl:col-start-1 xl:row-span-2 xl:row-start-1"
+      >
+        <UiEmptyState
+          icon="lucide:calendar-clock"
+          title="還沒有要搶的預約"
+          description="先把想吃的店和開放訂位的時間記下來。開放前這裡會推一則通知給你,不用自己一直算日子。"
+        >
+          <UiAppButton variant="outline" icon="lucide:plus" @click="openSheet()">
+            新增第一筆預約
+          </UiAppButton>
+        </UiEmptyState>
+      </UiPanel>
 
-      <section v-if="upcoming.length">
-        <UiSectionHeader class="mb-2.5" size="xs" icon="lucide:timer" title="即將開放" :count="upcoming.length" />
-        <div class="flex flex-col gap-2.5">
-          <PlanReservationCard
-            v-for="row in upcoming"
-            :key="row.r.id"
-            :reservation="row.r"
-            :now="now"
-            :zone-label="displayZone.label"
-            :zone-offset-min="displayZone.offsetMin"
-            :alt-zone-label="altZone.short"
-            :alt-zone-offset-min="altZone.offsetMin"
-            :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r, 'book')"
-            @edit="openBookSheet(row.r, 'edit')"
-            @cancel="setStatus(row.r, 'cancelled')"
-            @reopen="setStatus(row.r, 'pending')"
-          />
-        </div>
-      </section>
+      <template v-else-if="hasAny">
+        <div class="flex min-w-0 flex-col gap-2.5 max-md:mb-2 xl:row-span-2 xl:rounded-2xl xl:border xl:bg-muted/60 xl:p-3 xl:col-start-1 xl:row-start-1 [&>section+section]:mt-2.5" :class="!todoCount && 'max-lg:hidden'">
+          <h2 class="px-1 text-base font-bold max-lg:sr-only">要處理的</h2>
 
-      <section v-if="undated.length">
-        <UiSectionHeader class="mb-2.5" size="xs" icon="lucide:calendar-off" title="還沒定時間" :count="undated.length" />
-        <div class="flex flex-col gap-2.5">
-          <PlanReservationCard
-            v-for="row in undated"
-            :key="row.r.id"
-            :reservation="row.r"
-            :now="now"
-            :zone-label="displayZone.label"
-            :zone-offset-min="displayZone.offsetMin"
-            :alt-zone-label="altZone.short"
-            :alt-zone-offset-min="altZone.offsetMin"
-            :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r, 'book')"
-            @edit="openBookSheet(row.r, 'edit')"
-            @cancel="setStatus(row.r, 'cancelled')"
-            @reopen="setStatus(row.r, 'pending')"
-          />
-        </div>
-        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
-          沒有開放時間就沒辦法提醒。查到之後重新加一筆帶時間的,或直接在店家頁面確認。
-        </p>
-      </section>
+          <section v-if="openNow.length" class="flex flex-col gap-2.5">
+            <UiSectionHeader
+              class="px-1" as="h3" size="xs" tone="warn" icon="lucide:alarm-clock"
+              title="已開放,待確認" :count="openNow.length"
+            />
+            <PlanReservationCard
+              v-for="row in openNow"
+              :key="row.r.id"
+              :reservation="row.r"
+              :now="now"
+              :zone-label="displayZone.label"
+              :zone-offset-min="displayZone.offsetMin"
+              :alt-zone-label="altZone.short"
+              :alt-zone-offset-min="altZone.offsetMin"
+              :busy="busyId === row.r.id"
+              @book="openBookSheet(row.r, 'book')"
+              @edit="openBookSheet(row.r, 'edit')"
+              @cancel="setStatus(row.r, 'cancelled')"
+              @reopen="setStatus(row.r, 'pending')"
+            />
+          </section>
 
-      <!-- 已訂到:按「訂到哪一餐」排序,這是行程真正要看的一區 -->
-      <section v-if="booked.length">
-        <UiSectionHeader class="mb-2.5" size="xs" icon="lucide:circle-check" title="已訂到" :count="booked.length" />
-        <div class="flex flex-col gap-2.5">
-          <PlanReservationCard
-            v-for="row in booked"
-            :key="row.r.id"
-            :reservation="row.r"
-            :now="now"
-            :zone-label="displayZone.label"
-            :zone-offset-min="displayZone.offsetMin"
-            :alt-zone-label="altZone.short"
-            :alt-zone-offset-min="altZone.offsetMin"
-            :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r, 'book')"
-            @edit="openBookSheet(row.r, 'edit')"
-            @cancel="setStatus(row.r, 'cancelled')"
-            @reopen="setStatus(row.r, 'pending')"
-          />
-        </div>
-        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
-          這一區按訂位時間排序(不是開放時間)。時間有變就按「改訂位」——
-          不用刪掉重建,提醒紀錄會留著。
-        </p>
-      </section>
+          <section v-if="upcoming.length" class="flex flex-col gap-2.5">
+            <UiSectionHeader class="px-1" as="h3" size="xs" icon="lucide:timer" title="即將開放" :count="upcoming.length" />
+            <PlanReservationCard
+              v-for="row in upcoming"
+              :key="row.r.id"
+              :reservation="row.r"
+              :now="now"
+              :zone-label="displayZone.label"
+              :zone-offset-min="displayZone.offsetMin"
+              :alt-zone-label="altZone.short"
+              :alt-zone-offset-min="altZone.offsetMin"
+              :busy="busyId === row.r.id"
+              @book="openBookSheet(row.r, 'book')"
+              @edit="openBookSheet(row.r, 'edit')"
+              @cancel="setStatus(row.r, 'cancelled')"
+              @reopen="setStatus(row.r, 'pending')"
+            />
+          </section>
 
-      <section v-if="cancelled.length">
-        <UiSectionHeader class="mb-2.5" size="xs" icon="lucide:archive" title="已取消" :count="cancelled.length" />
-        <div class="flex flex-col gap-2.5">
-          <PlanReservationCard
-            v-for="row in cancelled"
-            :key="row.r.id"
-            :reservation="row.r"
-            :now="now"
-            :zone-label="displayZone.label"
-            :zone-offset-min="displayZone.offsetMin"
-            :alt-zone-label="altZone.short"
-            :alt-zone-offset-min="altZone.offsetMin"
-            :busy="busyId === row.r.id"
-            @book="openBookSheet(row.r, 'book')"
-            @edit="openBookSheet(row.r, 'edit')"
-            @cancel="setStatus(row.r, 'cancelled')"
-            @reopen="setStatus(row.r, 'pending')"
-          />
+          <section v-if="undated.length" class="flex flex-col gap-2.5">
+            <UiSectionHeader class="px-1" as="h3" size="xs" icon="lucide:calendar-off" title="還沒定時間" :count="undated.length" />
+            <PlanReservationCard
+              v-for="row in undated"
+              :key="row.r.id"
+              :reservation="row.r"
+              :now="now"
+              :zone-label="displayZone.label"
+              :zone-offset-min="displayZone.offsetMin"
+              :alt-zone-label="altZone.short"
+              :alt-zone-offset-min="altZone.offsetMin"
+              :busy="busyId === row.r.id"
+              @book="openBookSheet(row.r, 'book')"
+              @edit="openBookSheet(row.r, 'edit')"
+              @cancel="setStatus(row.r, 'cancelled')"
+              @reopen="setStatus(row.r, 'pending')"
+            />
+            <p class="px-1 text-xs leading-relaxed text-muted-foreground">
+              沒有開放時間就沒辦法提醒。查到之後重新加一筆帶時間的,或直接在店家頁面確認。
+            </p>
+          </section>
+
+          <p v-if="!todoCount" class="px-1 text-sm text-muted-foreground">沒有要處理的,都弄好了。</p>
         </div>
-      </section>
+
+        <!-- 已訂到:按「訂到哪一餐」排序分日,這是行程真正要看的一區 -->
+        <div class="flex min-w-0 flex-col gap-2.5 xl:row-span-2 xl:rounded-2xl xl:border xl:bg-muted/60 xl:p-3 xl:col-start-2 xl:row-start-1 [&>section+section]:mt-2.5" :class="!booked.length && 'max-lg:hidden'">
+          <!-- lg 以下是一條清單,「已訂到」和上面幾個分類同一層;lg 以上分欄了才用欄標題 -->
+          <UiSectionHeader class="px-1 lg:hidden" size="xs" icon="lucide:circle-check" title="已訂到" :count="booked.length" />
+          <UiSectionHeader class="px-1 max-lg:hidden" title="已訂到" :count="booked.length" />
+
+          <section v-for="day in bookedDays" :key="day.label" class="flex flex-col gap-2.5">
+            <h3 class="tnum px-1 text-[0.8125rem] font-semibold text-muted-foreground">{{ day.label }}</h3>
+            <PlanReservationCard
+              v-for="row in day.rows"
+              :key="row.r.id"
+              :reservation="row.r"
+              :now="now"
+              :zone-label="displayZone.label"
+              :zone-offset-min="displayZone.offsetMin"
+              :alt-zone-label="altZone.short"
+              :alt-zone-offset-min="altZone.offsetMin"
+              :busy="busyId === row.r.id"
+              @book="openBookSheet(row.r, 'book')"
+              @edit="openBookSheet(row.r, 'edit')"
+              @cancel="setStatus(row.r, 'cancelled')"
+              @reopen="setStatus(row.r, 'pending')"
+            />
+          </section>
+
+          <p v-if="booked.length" class="px-1 text-xs leading-relaxed text-muted-foreground">
+            按訂位時間排序(不是開放時間)。時間有變就按「改訂位」——
+            不用刪掉重建,提醒紀錄會留著。
+          </p>
+          <p v-else class="px-1 text-sm text-muted-foreground">
+            還沒有訂到的。訂到後按卡片上的「我訂到了」。
+          </p>
+        </div>
+      </template>
+
+      <!-- ───────── 已取消、說明 ───────── -->
+      <div class="flex min-w-0 flex-col gap-3 lg:col-span-2 xl:col-span-1 xl:col-start-3 xl:row-start-2 xl:gap-5">
+        <UiPanel v-if="cancelled.length" class="py-2! md:py-2.5!">
+          <UiDisclosure v-model:open="cancelledOpen" as="h2" trigger-class="min-h-11" content-class="flex flex-col gap-2.5 py-2">
+            <template #trigger>
+              <span class="text-sm font-semibold">已取消</span>
+              <ScBadge variant="neutral" class="tnum">{{ cancelled.length }}</ScBadge>
+            </template>
+            <PlanReservationCard
+              v-for="row in cancelled"
+              :key="row.r.id"
+              :reservation="row.r"
+              :now="now"
+              :zone-label="displayZone.label"
+              :zone-offset-min="displayZone.offsetMin"
+              :alt-zone-label="altZone.short"
+              :alt-zone-offset-min="altZone.offsetMin"
+              :busy="busyId === row.r.id"
+              @book="openBookSheet(row.r, 'book')"
+              @edit="openBookSheet(row.r, 'edit')"
+              @cancel="setStatus(row.r, 'cancelled')"
+              @reopen="setStatus(row.r, 'pending')"
+            />
+          </UiDisclosure>
+        </UiPanel>
+
+        <UiPanel title="搶訂位怎麼用" grow>
+          <p class="text-sm leading-relaxed text-muted-foreground">
+            日本熱門餐廳大多是<strong class="font-medium text-foreground">每月 1 號中午 12:00</strong>開放下兩個月的座位,
+            錯過那一分鐘就吃不到。把開放時間記在這裡,到時候讓它提醒你。
+          </p>
+        </UiPanel>
+      </div>
     </div>
 
     <!-- ───────── 新增預約(手機從下方滑上來)───────── -->
@@ -850,7 +932,7 @@ async function setStatus(r: Reservation, status: 'pending' | 'cancelled'): Promi
         <!-- ── 換算確認 ── -->
         <PlanZoneCheck v-if="preview" :zones="preview.zones" :iso="preview.iso">
           <p v-if="preview.remindAt" class="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
-            <Icon name="lucide:bell" size="13" class="mt-0.5 shrink-0" />
+            <Icon name="lucide:bell" size="0.8125rem" class="mt-0.5 shrink-0" />
             <span>提醒會在 <span class="tnum font-medium text-foreground">{{ preview.remindAt }}</span>({{ inputZone.label }})前後送出。</span>
           </p>
 

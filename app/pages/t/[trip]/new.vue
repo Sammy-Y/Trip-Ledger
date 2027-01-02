@@ -47,17 +47,11 @@ const { trip, members, people, pot, fxDefaults, pending, error, refresh } = useT
 const api = useApi();
 const toast = useToast();
 const { defaults, categoryChips, recentGroups, rememberExpense } = useEntryDefaults(() => trip.value?.id);
-const { meId } = useMe(() => trip.value?.id, people);
 
-/**
- * 付款人預設:上次的付款人還在名單裡就照舊,否則用「我」。
- * ExpenseForm 掛載當下就同步讀這包,所以用 computed 而不是事後回填。
- */
-const formDefaults = computed(() => {
-  const d = defaults.value;
-  if (people.value.some((m) => m.id === d.payerId) || !meId.value) return d;
-  return { ...d, payerId: meId.value };
-});
+// 單欄時這頁底部還黏著「記下這筆」,toast 要再往上讓,連續記帳時才不會點到它。
+// 只對手機有效:md 以上的位置寫死在 UiAppToaster,768–1023 寬還是會短暫蓋到
+const isLarge = useMediaQuery('(min-width: 64rem)');
+useHead({ htmlAttrs: { style: computed(() => (isLarge.value ? '' : '--toast-clear: 4.75rem')) } });
 
 const submitting = ref(false);
 const errorMessage = ref<string | null>(null);
@@ -74,24 +68,33 @@ const groupChips = computed<string[][]>(() => {
 });
 
 /**
- * 幣別 → 公費剩餘(最小單位)。null = 不知道。
- * 只在進頁時抓一次(整趟帳本重算不便宜),之後在本地扣掉自己剛記的那筆。
+ * 公費剩餘與各人的現金都從 balance 取。
+ * key 刻意不和總覽、結算共用:換頁時新頁先掛載、舊頁後卸載,同一個 key 還有人用就不會重抓,
+ * 旅伴剛記的帳會讓總覽停在舊餘額(支出清單卻是新的)。
+ * 記完一筆會重抓;公費另外先在本地扣掉,重抓回來之前數字就是對的。
  */
+const balanceState = useAsyncData<Balance | null>(
+  () => `entry-balance:${tripId.value}`,
+  () => api.get<Balance>(`/api/trips/${encodeURIComponent(tripId.value)}/balance`),
+  { default: () => null, deep: false, dedupe: 'defer' },
+);
+
+/** 幣別 → 公費剩餘(最小單位)。null = 不知道。拿不到只是不顯示,不影響記帳 */
 const potRemaining = ref<Record<string, number> | null>(null);
-let potFetched = false;
-watch(pot, async (value) => {
-  if (!value || potFetched) return;
-  potFetched = true;
-  try {
-    const balance = await api.get<Balance>(`/api/trips/${encodeURIComponent(tripId.value)}/balance`);
-    if (balance.pot) {
-      potRemaining.value = Object.fromEntries(balance.pot.by_currency.map((r) => [r.currency, r.remainingMinor]));
-    }
-  }
-  catch {
-    // 只是提示用的數字,拿不到就不顯示,不影響記帳
+watch(balanceState.data, (balance) => {
+  if (balance?.pot) {
+    potRemaining.value = Object.fromEntries(balance.pot.by_currency.map((r) => [r.currency, r.remainingMinor]));
   }
 }, { immediate: true });
+
+/** 重抓中的現金是上一筆之前的數字,寧可先不顯示 */
+const cashByMember = computed(() => {
+  if (balanceState.status.value !== 'success') return null;
+  return Object.fromEntries((balanceState.data.value?.wallets ?? []).map((w) => [
+    w.memberId,
+    Object.fromEntries(w.by_currency.map((r) => [r.currency, r.remainingMinor])),
+  ]));
+});
 
 function spendFromPot(payload: Record<string, unknown>): void {
   const potId = pot.value?.id;
@@ -110,7 +113,7 @@ const form = useTemplateRef<{ startNextEntry: () => void }>('form');
 const NEGATIVE_MS = 4500;
 
 /** 跳「已記下」;付的是現金的話,剩餘查到了再補在同一則上。 */
-function announceSaved(payload: Record<string, unknown>): void {
+function announceSaved(payload: Record<string, unknown>, refreshed: Promise<unknown>): void {
   const seq = ++latestSave;
   const what = String(payload.description ?? '').trim();
   const title = what ? `已記下「${what}」` : '已記下';
@@ -123,14 +126,14 @@ function announceSaved(payload: Record<string, unknown>): void {
   if (!payerId) return;
   const currency = String(payload.currency);
   const name = members.value.find((m) => m.id === payerId)?.name ?? '';
-  const isMe = payerId === meId.value;
 
-  api.get<Balance>(`/api/trips/${encodeURIComponent(tripId.value)}/balance`)
-    .then((balance) => {
+  // 重抓失敗時 data 是 null,找不到列就維持原本那則
+  refreshed
+    .then(() => {
       if (closed || seq !== latestSave) return;
-      const row = findWalletRow(balance.wallets, payerId, currency);
+      const row = findWalletRow(balanceState.data.value?.wallets, payerId, currency);
       if (!row) return;
-      const { text, negative } = cashLeftText({ row, name, isMe });
+      const { text, negative } = cashLeftText({ row, name });
       // 更新會讓 sonner 的倒數從頭算,所以一般情況不用另外處理
       if (!negative) {
         toast.success(title, { id, description: text });
@@ -139,9 +142,7 @@ function announceSaved(payload: Record<string, unknown>): void {
       // 但它沿用建立時的秒數,更新時給的 duration 不算數:要停久一點只能自己收
       toast.warn(title, { id, description: text, duration: Infinity });
       setTimeout(() => sonner.dismiss(id), NEGATIVE_MS);
-    })
-    // 只是順便提醒的數字,拿不到就維持原本那則
-    .catch(() => {});
+    });
 }
 
 async function onSubmit(payload: Record<string, unknown>) {
@@ -153,7 +154,8 @@ async function onSubmit(payload: Record<string, unknown>) {
     savedCount.value += 1;
     rememberExpense(payload, members.value);
     spendFromPot(payload);
-    announceSaved(payload);
+    // 'cancel':記帳前就在路上的那次回來的是舊數字,不能沿用
+    announceSaved(payload, balanceState.refresh({ dedupe: 'cancel' }));
     form.value?.startNextEntry();
   }
   catch (e) {
@@ -166,13 +168,16 @@ async function onSubmit(payload: Record<string, unknown>) {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-2xl">
-    <div class="mb-4 flex items-baseline gap-2">
-      <UiSectionHeader as="h1" title="記一筆" />
-      <span v-if="savedCount" class="shrink-0 text-xs text-muted-foreground">
-        這一輪已記 <span class="tnum font-semibold">{{ savedCount }}</span> 筆
-      </span>
-    </div>
+  <div class="mx-auto flex w-full max-w-2xl flex-1 flex-col lg:max-w-none">
+    <UiPageHeader title="記一筆" class="mb-2 md:mb-5">
+      <template #action>
+        <span v-if="savedCount" class="text-xs text-muted-foreground">
+          <span class="max-sm:hidden">這一輪</span>已記 <span class="tnum font-semibold">{{ savedCount }}</span> 筆
+        </span>
+        <!-- 共同 / 個人由表單搬進來 -->
+        <div id="entry-kind" class="empty:hidden" />
+      </template>
+    </UiPageHeader>
 
     <UiLoadingBlock v-if="pending && !members.length" :rows="6" />
 
@@ -202,10 +207,13 @@ async function onSubmit(payload: Record<string, unknown>) {
     <ExpenseForm
       v-else
       ref="form"
+      layout="page"
+      kind-target="#entry-kind"
+      :cash-by-member="cashByMember"
       :members="members"
       :base-currency="trip?.base_currency ?? 'TWD'"
       :fx-defaults="fxDefaults"
-      :defaults="formDefaults"
+      :defaults="defaults"
       :categories="categoryChips"
       :recent-groups="groupChips"
       :pot-remaining="potRemaining"

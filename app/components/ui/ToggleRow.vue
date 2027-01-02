@@ -5,7 +5,7 @@
  * 取代各頁手刻的「按鈕 + 假勾勾方塊」。裡面是真的 checkbox / switch,
  * 讀螢幕的人聽得到狀態;控件加文字整塊都可以點。
  *
- *   <UiToggleRow v-model="fromPot" label="這筆從公費付" description="付款人設為公費" />
+ *   <UiToggleRow v-model="notify" label="開放前提醒我" description="開放前 10 分鐘通知" />
  *
  *   <UiToggleRow :model-value="isJoined(m.id)" :label="m.name" @update:model-value="toggleJoined(m.id)">
  *     <template #trailing><UiMoney :minor="preview[m.id]" :currency="currency" size="sm" /></template>

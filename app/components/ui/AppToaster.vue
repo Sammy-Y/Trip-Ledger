@@ -38,8 +38,7 @@ const TOAST_OPTIONS: ToasterProps['toastOptions'] = {
  * 600px 以上用 offset,不會加。分頁列則是到 md(768px)才消失 ——
  * 所以兩個值分開算,斷點由下面的 class 決定。
  *
- * 手機上 4.5rem 是閃開支出列表的「記一筆」FAB(間距 0.875rem + 高 48px + 空隙),
- * 不然 toast 整塊蓋在上面、吃掉點擊。
+ * 頁面底部還有黏住的按鈕時,由那頁設 --toast-clear 把 toast 再往上推(見 new.vue)。
  */
 const OFFSET = { bottom: 'var(--toast-bottom)' };
 const MOBILE_OFFSET = { bottom: 'var(--toast-bottom-mobile)' };
@@ -54,7 +53,7 @@ const MOBILE_OFFSET = { bottom: 'var(--toast-bottom-mobile)' };
     :mobile-offset="MOBILE_OFFSET"
     :toast-options="TOAST_OPTIONS"
     :class="tabBar
-      ? '[--toast-bottom:calc(56px+var(--safe-b)+4.5rem)] [--toast-bottom-mobile:calc(56px+4.5rem)] md:[--toast-bottom:1.5rem]'
+      ? '[--toast-bottom:calc(var(--tab-bar-h)+var(--safe-b)+var(--toast-clear,0.75rem))] [--toast-bottom-mobile:calc(var(--tab-bar-h)+var(--toast-clear,0.75rem))] md:[--toast-bottom:max(1.5rem,var(--toast-clear,0rem))] lg:[--toast-bottom:1.5rem]'
       : '[--toast-bottom:1.5rem] [--toast-bottom-mobile:1rem]'"
   />
 </template>

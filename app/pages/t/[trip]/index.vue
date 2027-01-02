@@ -3,19 +3,25 @@ import type { Balance, Expense, Kind, SettlementRound } from '~~/shared/types';
 import { CURRENCY_LABEL, formatMoney } from '~~/shared/money';
 import ExpenseRow from '~/components/expense/ExpenseRow.vue';
 import ExpenseDetail from '~/components/expense/ExpenseDetail.vue';
+import type { MemberStat } from '~/components/expense/Summary.vue';
+import { useMediaQuery } from '@vueuse/core';
+import { categoryStyle } from '~/lib/category';
 import { todayLocal } from '~/lib/date';
 
 /**
  * 支出列表 —— 一趟旅程的預設畫面。
  *
  * 三個設計決定:
- *  1. **雙軌帳本**:共同(要分攤、進結算)和個人(只算自己)是兩個 Tab,
- *     各自打 GET /expenses?kind=...。兩軌都會在進頁時抓起來 ——
- *     頂部摘要卡本來就要同時顯示兩軌的數字,所以切 Tab 是零延遲的。
+ *  1. **雙軌帳本**:共同(要分攤、進結算)和個人(只算自己)各自打
+ *     GET /expenses?kind=...。兩軌都會在進頁時抓起來 —— 摘要本來就要同時顯示
+ *     兩軌的數字,所以切「全部 / 共同 / 個人」是零延遲的。
  *  2. **逐幣別、絕不相加**。摘要卡與日期小計都是每個幣別一行。
  *     日幣加台幣得到的數字沒有意義,那正是原本 Excel 的錯。
  *  3. **點開就看得到組成**。付款人與分攤人是兩組不同的人,
  *     加上當時的匯率與來源 —— 使用者要敢拿這個數字去跟朋友要錢。
+ *
+ * 版面:xl 三欄(摘要與篩選 / 列表 / 明細),整頁不捲、各欄自己捲;
+ * lg 兩欄、以下一欄,點一筆從面板看明細。
  */
 const tripId = useTripId();
 const api = useApi();
@@ -23,7 +29,6 @@ const toast = useToast();
 const { trip, members, people, memberMap, memberName, fxDefaults, pot } = useTrip(tripId);
 
 const baseCurrency = computed(() => trip.value?.base_currency ?? 'TWD');
-const baseLabel = computed(() => CURRENCY_LABEL[baseCurrency.value] ?? baseCurrency.value);
 
 // 用 computed 而不是 getter,ref/computed 是 useHead 最沒有爭議的反應式寫法
 const pageTitle = computed(() => (trip.value?.name ? `${trip.value.name} — 支出` : '支出'));
@@ -51,32 +56,27 @@ const balanceState = useAsyncData<Balance | null>(
 const sharedList = computed<Expense[]>(() => sharedTrack.data.value ?? []);
 const personalList = computed<Expense[]>(() => personalTrack.data.value ?? []);
 
-// ── 我是誰 / 我的現金 ───────────────────────────────────────
-// 用 trip.id 而不是網址那一段:同一趟可能從 id 或 share_token 進來
-const { meId, shouldAsk, choose, skip: skipMe } = useMe(() => trip.value?.id, people);
+/** 有人記過換匯,摘要卡才放「看每個人的現金還剩」的連結 */
+const hasWallets = computed(() => !!balanceState.data.value?.wallets?.length);
 
-/** 選完卡片就不見了,所以要回一聲「記住了」,順便說去哪裡改 */
-function chooseMe(id: string): void {
-  choose(id);
-  toast.success(`記住了,你是${memberName(id)}`, { description: '選錯的話到「成員」頁改。' });
-}
-
-/** 空陣列 = 首頁不多出任何東西(沒選我是誰、我沒有錢包、還沒抓到或抓失敗) */
-const myCash = computed(() => {
-  if (balanceState.error.value) return [];
-  const wallets = balanceState.data.value?.wallets ?? [];
-  return wallets.find((w) => w.memberId === meId.value)?.by_currency ?? [];
-});
-
-// ── Tab ────────────────────────────────────────────────────
-const tab = ref<Kind>('shared');
-const TABS = [
-  { kind: 'shared' as Kind, label: '共同', icon: 'lucide:users' },
-  { kind: 'personal' as Kind, label: '個人', icon: 'lucide:user' },
+// ── 全部 / 共同 / 個人 ──────────────────────────────────────
+type Tab = 'all' | Kind;
+const tab = ref<Tab>('all');
+const TABS: Array<{ value: Tab; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'shared', label: '共同' },
+  { value: 'personal', label: '個人' },
 ];
 
-const activeTrack = computed(() => (tab.value === 'shared' ? sharedTrack : personalTrack));
-const activeList = computed<Expense[]>(() => (tab.value === 'shared' ? sharedList.value : personalList.value));
+/** 兩軌各自已經是新到舊,併起來要重排一次 */
+const allList = computed<Expense[]>(() => [...sharedList.value, ...personalList.value]
+  .sort((a, b) => b.spent_at.localeCompare(a.spent_at) || b.created_at.localeCompare(a.created_at)));
+const activeList = computed<Expense[]>(() => (
+  tab.value === 'all' ? allList.value : tab.value === 'shared' ? sharedList.value : personalList.value
+));
+const activeTracks = computed(() => (
+  tab.value === 'all' ? [sharedTrack, personalTrack] : [tab.value === 'shared' ? sharedTrack : personalTrack]
+));
 /** 抓失敗時清單是空的,那不代表 0 筆 */
 function failed(kind: Kind): boolean {
   return !!messageOf((kind === 'shared' ? sharedTrack : personalTrack).error.value);
@@ -84,14 +84,32 @@ function failed(kind: Kind): boolean {
 function countOf(kind: Kind): number {
   return (kind === 'shared' ? sharedList.value : personalList.value).length;
 }
+/** 第一次還沒抓回來:清單是空的,但不代表 0 筆 */
+function loadingFirst(kind: Kind): boolean {
+  return (kind === 'shared' ? sharedTrack : personalTrack).status.value === 'pending' && !countOf(kind);
+}
+function unknownCount(kind: Kind): boolean {
+  return failed(kind) || loadingFirst(kind);
+}
+
+const tabOptions = computed(() => TABS.map((t) => ({
+  value: t.value,
+  label: t.label,
+  // 抓失敗或還在抓時不寫筆數;「全部」要兩軌都到齊才算得出來
+  badge: (t.value === 'all' ? unknownCount('shared') || unknownCount('personal') : unknownCount(t.value))
+    ? undefined
+    : t.value === 'all' ? sharedList.value.length + personalList.value.length : countOf(t.value),
+})));
 
 /** 錯誤要顯示出來,但被取消的請求(離開頁面 / 換 tripId)不算錯誤 */
 function messageOf(raw: unknown): string | null {
   if (!raw || isAbortError(raw)) return null;
   return api.errorMessage(raw);
 }
-const listError = computed(() => messageOf(activeTrack.value.error.value));
-const listLoading = computed(() => activeTrack.value.status.value === 'pending' && !activeList.value.length);
+const listError = computed(() => activeTracks.value.map((t) => messageOf(t.error.value)).find(Boolean) ?? null);
+const listLoading = computed(() => (
+  activeTracks.value.some((t) => t.status.value === 'pending') && !activeList.value.length
+));
 
 const totalCount = computed(() => sharedList.value.length + personalList.value.length);
 const summaryLoading = computed(() => (
@@ -99,24 +117,29 @@ const summaryLoading = computed(() => (
   && totalCount.value === 0
 ));
 /**
- * 清單區要顯示的錯誤:目前這一軌失敗,或兩軌加起來 0 筆而另一軌失敗 ——
- * 後者抓不到的那一軌可能有資料,不能說「這趟還沒有任何花費」。
+ * 整頁的錯誤只在一筆都拿不到時用。有任何一軌拿得到就照常畫,
+ * 另一軌的失敗在清單那邊講,使用者才切得到正常的那一軌。
+ * 兩軌加起來 0 筆而其中一軌失敗也算:抓不到的那軌可能有資料,不能說「這趟還沒有任何花費」。
  */
 const panelError = computed(() => {
-  if (listError.value) return listError.value;
   if (totalCount.value || summaryLoading.value) return null;
   return messageOf(sharedTrack.error.value) ?? messageOf(personalTrack.error.value);
 });
-/** 載入失敗時不要擺一張全是「—」的摘要卡在錯誤訊息上面 */
+/** 清單有東西但少了一軌時,放在清單上方的那句話;整張清單都沒有的錯誤畫在清單卡裡 */
+const listNotice = computed(() => {
+  if (!listError.value || !activeList.value.length) return null;
+  if (tab.value !== 'all') return listError.value;
+  return failed('personal') ? '個人花費載入失敗,下面只有共同。' : '共同花費載入失敗,下面只有個人。';
+});
+/** 「全部」先到一軌就先畫,但要說還缺哪一軌 */
+const pendingNote = computed(() => {
+  if (tab.value !== 'all' || !activeList.value.length) return null;
+  if (loadingFirst('personal') && !failed('personal')) return '個人花費還在載入,先列出共同。';
+  if (loadingFirst('shared') && !failed('shared')) return '共同花費還在載入,先列出個人。';
+  return null;
+});
+/** 載入失敗時不要擺一張全是「—」的摘要卡在錯誤訊息旁邊 */
 const showSummary = computed(() => summaryLoading.value || totalCount.value > 0);
-
-// 切 Tab 就把展開的明細收起來,不然回到另一軌會看到殘留的展開狀態
-const openId = ref<string | null>(null);
-watch(tab, () => { openId.value = null; });
-
-function toggle(id: string): void {
-  openId.value = openId.value === id ? null : id;
-}
 
 async function retry(): Promise<void> {
   // 兩軌都重抓:只抓目前這一軌的話,另一軌失敗時摘要與徽章會一直是空的
@@ -155,6 +178,8 @@ const trackSummaries = computed(() => [
     label: '共同花費',
     hint: '要分攤、進結算',
     icon: 'lucide:users',
+    failed: failed('shared'),
+    loading: loadingFirst('shared'),
     totals: totalsByCurrency(sharedList.value),
   },
   {
@@ -162,15 +187,13 @@ const trackSummaries = computed(() => [
     label: '個人花費',
     hint: '只算自己,不分攤',
     icon: 'lucide:user',
+    failed: failed('personal'),
+    loading: loadingFirst('personal'),
     totals: totalsByCurrency(personalList.value),
   },
 ]);
 
 // ── 摘要:每人合計(換算本位幣,估算值)────────────────────────
-interface MemberStat {
-  id: string; name: string;
-  sharedOwedBase: number; personalBase: number; totalBase: number; unconverted: number;
-}
 const ZERO = { sharedOwedBase: 0, personalBase: 0, totalBase: 0, unconverted: 0 };
 
 const memberStats = computed<MemberStat[]>(() => {
@@ -199,11 +222,9 @@ const balanceLoading = computed(() => balanceState.status.value === 'pending' &&
 const disclaimer = computed(() => balanceState.data.value?.disclaimer ?? '');
 const rateAttribution = computed(() => balanceState.data.value?.rate_attribution ?? '');
 
-const perMemberOpen = ref(false);
-
 // ── 篩選 ────────────────────────────────────────────────────
 /**
- * 依日期 / 付款人篩選。
+ * 依日期 / 付款人 / 分類篩選。
  *
  * 在前端做而不是打 API:一趟旅程幾十筆,全部已經在記憶體裡,
  * 前端篩是瞬間的;走 API 反而多一次往返、還要處理載入狀態。
@@ -212,9 +233,10 @@ const perMemberOpen = ref(false);
  */
 const filterDate = ref('');
 const filterPayer = ref('');
+const filterCategory = ref('');
 
-/** 切換共同/個人時清掉篩選 —— 兩邊的付款人與日期不一定重疊,留著會看到空清單 */
-watch(tab, () => { filterDate.value = ''; filterPayer.value = ''; });
+/** 切換全部/共同/個人時清掉篩選 —— 兩邊的付款人與日期不一定重疊,留著會看到空清單 */
+watch(tab, () => { clearFilters(); });
 
 const dateOptions = computed(() => {
   const seen = new Set<string>();
@@ -237,14 +259,19 @@ const payerOptions = computed(() => {
     .map((m) => ({ value: m.id, label: m.name }));
 });
 
+/** 沒填分類的歸在「其他」,和列首的標籤同一套 */
+const categoryOptions = computed(() => [...new Set(activeList.value.map((e) => categoryStyle(e.category).name))]
+  .map((name) => ({ value: name, label: name })));
+
 const filteredList = computed<Expense[]>(() => activeList.value.filter((e) => {
   if (filterDate.value && e.spent_at !== filterDate.value) return false;
   if (filterPayer.value && !(e.payers ?? []).some((p) => p.member_id === filterPayer.value)) return false;
+  if (filterCategory.value && categoryStyle(e.category).name !== filterCategory.value) return false;
   return true;
 }));
 
-const filterActive = computed(() => !!filterDate.value || !!filterPayer.value);
-function clearFilters(): void { filterDate.value = ''; filterPayer.value = ''; }
+const filterActive = computed(() => !!filterDate.value || !!filterPayer.value || !!filterCategory.value);
+function clearFilters(): void { filterDate.value = ''; filterPayer.value = ''; filterCategory.value = ''; }
 
 // ── 排序 ────────────────────────────────────────────────────
 /**
@@ -259,9 +286,9 @@ function clearFilters(): void { filterDate.value = ''; filterPayer.value = ''; }
 type SortKey = 'date' | 'amount-desc' | 'amount-asc';
 
 const SORTS: Array<{ value: SortKey; label: string }> = [
-  { value: 'date', label: '日期(新→舊)' },
-  { value: 'amount-desc', label: '金額(高→低)' },
-  { value: 'amount-asc', label: '金額(低→高)' },
+  { value: 'date', label: '日期新→舊' },
+  { value: 'amount-desc', label: '金額高→低' },
+  { value: 'amount-asc', label: '金額低→高' },
 ];
 
 const sortKey = ref<SortKey>('date');
@@ -410,6 +437,35 @@ function roundSeqOf(expense: Expense): number | null {
   return id ? roundSeqById.value.get(id) ?? null : null;
 }
 
+// ── 看明細 ─────────────────────────────────────────────────
+/** lg 以上摘要攤開、篩選常駐;xl 才有放明細的第三欄 */
+const isWide = useMediaQuery('(min-width: 1024px)');
+const hasDetailColumn = useMediaQuery('(min-width: 1280px)');
+
+const selectedId = ref<string | null>(null);
+/** 右欄看的那筆:沒點過、或點的那筆被刪掉 / 篩掉了,就是清單上的第一筆 */
+const selected = computed<Expense | null>(() => (
+  sortedList.value.find((e) => e.id === selectedId.value) ?? sortedList.value[0] ?? null
+));
+
+const detailOpen = ref(false);
+/** 面板裡那筆。重抓之後要換成新的物件,改完才看得到新數字 */
+const detailTarget = ref<Expense | null>(null);
+watch(allList, (list) => {
+  const fresh = list.find((e) => e.id === detailTarget.value?.id);
+  if (fresh) detailTarget.value = fresh;
+});
+watch(hasDetailColumn, (yes) => { if (yes) detailOpen.value = false; });
+
+function openDetail(expense: Expense): void {
+  selectedId.value = expense.id;
+  if (hasDetailColumn.value) return;
+  detailTarget.value = expense;
+  detailOpen.value = true;
+}
+
+const filterSheetOpen = ref(false);
+
 // ── 編輯 / 複製 ─────────────────────────────────────────────
 /**
  * 編輯用 bottom sheet,不開獨立路由。三個理由:
@@ -418,8 +474,8 @@ function roundSeqOf(expense: Expense): number | null {
  *     sheet 直接把物件遞給 ExpenseForm 就能預填。獨立路由等於重新載入整趟支出、
  *     只為了在裡面找出一筆(server 沒有查單筆的端點),還要多一次載入狀態。
  *  2. **手機單手操作。** sheet 從下方升起,主要動作(儲存修改)落在拇指區;
- *     關掉之後列表還停在原本的捲動位置、原本展開的那一列。
- *     換成路由就是離開再回來,捲動位置與展開狀態都得自己重建。
+ *     關掉之後列表還停在原本的捲動位置、原本選的那一筆。
+ *     換成路由就是離開再回來,捲動位置與選取狀態都得自己重建。
  *  3. **和刪除確認一致。** 這頁的刪除本來就是同一套面板,
  *     Esc / 點背景關閉 / 焦點鎖那些行為不必再實作一次,也不會兩處不一樣。
  *
@@ -507,13 +563,13 @@ async function saveEdit(payload: Record<string, unknown>): Promise<void> {
     editOpen.value = false;
     toast.success(`已更新「${String(payload.description || expense.description || '這筆花費')}」`);
 
-    // 共同 ↔ 個人 被改掉時,把 Tab 切到它的新家。
+    // 共同 ↔ 個人 被改掉時,把切換鈕切到它的新家(停在「全部」就不用動)。
     // 不切的話,使用者按完儲存只會看到那筆從眼前消失 —— 那看起來像刪掉了,不像搬家。
     const nextKind: Kind = payload.kind === 'personal' ? 'personal' : 'shared';
-    if (nextKind !== expense.kind) tab.value = nextKind;
+    if (tab.value !== 'all' && nextKind !== expense.kind) tab.value = nextKind;
 
     // 編輯可以把共同改成個人(或反過來),所以兩軌都要重抓 ——
-    // 只抓原本那一軌的話,那筆會從舊 tab 消失但不會出現在新 tab。
+    // 只抓原本那一軌的話,那筆會從舊的清單消失但不會出現在新的。
     await Promise.all([
       sharedTrack.refresh({ dedupe: 'cancel' }),
       personalTrack.refresh({ dedupe: 'cancel' }),
@@ -533,14 +589,18 @@ async function saveCopy(payload: Record<string, unknown>): Promise<void> {
   saving.value = true;
   editError.value = null;
   try {
-    await api.post(`/api/trips/${encodeURIComponent(tripId.value)}/expenses`, payload);
+    const created = await api.post<{ id: string }>(`/api/trips/${encodeURIComponent(tripId.value)}/expenses`, payload);
     rememberExpense(payload, members.value);
     editOpen.value = false;
     toast.success(`已記下「${String(payload.description || '這筆花費')}」`);
 
-    // 讓新的那筆看得到:切到它那一軌,並清掉可能把它濾掉的篩選
-    tab.value = payload.kind === 'personal' ? 'personal' : 'shared';
+    // 讓新的那筆看得到:不在它那一軌就切過去,並清掉可能把它濾掉的篩選
+    detailOpen.value = false;
+    const kind: Kind = payload.kind === 'personal' ? 'personal' : 'shared';
+    if (tab.value !== 'all') tab.value = kind;
     clearFilters();
+    // 右欄跟著換到新的那筆;清單還沒抓回來之前會先停在第一筆
+    selectedId.value = created.id;
 
     await Promise.all([
       sharedTrack.refresh({ dedupe: 'cancel' }),
@@ -578,7 +638,12 @@ async function confirmDelete(): Promise<void> {
       `/api/trips/${encodeURIComponent(tripId.value)}/expenses/${encodeURIComponent(expense.id)}`,
     );
     confirmOpen.value = false;
-    if (openId.value === expense.id) openId.value = null;
+    detailOpen.value = false;
+    // 右欄接著看相鄰的那一筆,不要跳回最上面
+    if (selected.value?.id === expense.id) {
+      const index = sortedList.value.findIndex((e) => e.id === expense.id);
+      selectedId.value = (sortedList.value[index + 1] ?? sortedList.value[index - 1])?.id ?? null;
+    }
     toast.success(`已刪除「${expense.description || '這筆花費'}」`);
     // 只重抓被影響的那一軌 + balance(結算與合計都要立刻跟著變)
     const track = expense.kind === 'shared' ? sharedTrack : personalTrack;
@@ -597,338 +662,283 @@ async function confirmDelete(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <!-- 不看有沒有花費:剛開的旅程就可以先認人 -->
-    <FxWhoAmICard v-if="shouldAsk" class="mb-4" :people="people" @choose="chooseMe" @skip="skipMe" />
-    <FxMyCashCard v-if="myCash.length" class="mb-4" :trip-id="tripId" :rows="myCash" />
+  <!-- xl 高度固定成剩下的視窗高(扣掉外框上下內距),太矮時用 min-height 退回整頁捲動 -->
+  <div
+    class="flex flex-1 flex-col gap-3 md:gap-5 xl:h-[calc(100dvh-4rem)] xl:min-h-[40rem] xl:flex-none"
+  >
+    <UiPageHeader title="支出" />
 
-    <!-- ═════════ 頂部摘要卡 ═════════ -->
-    <ScCard as="section" v-if="showSummary" class="mb-4 p-4 md:p-5">
-      <div class="mb-3.5 flex items-baseline justify-between gap-3">
-        <h2 class="text-sm font-semibold">這趟花費</h2>
-        <p v-if="totalCount" class="text-xs text-muted-foreground">
-          共 <span class="tnum">{{ totalCount }}</span> 筆
+    <!-- 整頁只有一件事可說的時候(錯誤 / 載入中 / 還沒有帳)不分欄 -->
+    <template v-if="!totalCount">
+      <UiNotice v-if="panelError" tone="debit">
+        {{ panelError }}
+        <template #action>
+          <UiAppButton size="sm" variant="outline" icon="lucide:rotate-cw" @click="retry()">
+            重新載入
+          </UiAppButton>
+        </template>
+      </UiNotice>
+
+      <UiLoadingBlock v-else-if="summaryLoading" :rows="5" label="正在載入花費" />
+
+      <UiPanel v-else grow class="justify-center">
+        <UiEmptyState
+          icon="lucide:receipt"
+          title="這趟還沒有任何花費"
+          description="在店門口付完錢就順手記一筆,回國才不用翻收據對帳。共同花費會自動分攤,個人花費只算自己的。"
+        >
+          <UiAppButton :to="`/t/${tripId}/new`" icon="lucide:plus">記第一筆</UiAppButton>
+          <UiAppButton variant="ghost" :to="`/t/${tripId}/members`" icon="lucide:users">
+            先確認成員
+          </UiAppButton>
+          <!-- 出發前常常只換了錢、還沒花:摘要卡這時不在,錢包的入口放這裡 -->
+          <UiAppButton v-if="hasWallets" variant="ghost" :to="`/t/${tripId}/overview#wallet`" icon="lucide:wallet">
+            看每個人的現金還剩多少
+          </UiAppButton>
+        </UiEmptyState>
+      </UiPanel>
+    </template>
+
+    <template v-else>
+      <!-- 手機:切換鈕在標題下,篩選收進面板 -->
+      <div class="flex flex-col gap-1 lg:hidden">
+        <div class="flex items-start gap-2">
+          <UiSegmented v-model="tab" variant="chips" :options="tabOptions" aria-label="帳本"
+            class="flex-1 flex-nowrap! max-[359px]:gap-1! max-[359px]:[&_button]:px-1.5 max-[359px]:[&_button>span]:gap-x-1"
+            :class="totalCount >= 100 && 'max-[359px]:[&_button>span>span.rounded-full]:hidden'" />
+          <UiAppButton
+            variant="outline" icon="lucide:sliders-horizontal" aria-label="篩選與排序"
+            class="size-11 shrink-0 rounded-full"
+            :class="(filterActive || byAmount) && 'border-primary bg-primary-soft text-primary'"
+            @click="filterSheetOpen = true"
+          />
+        </div>
+        <p v-if="filterActive || byAmount" class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          <span v-if="filterActive">篩選中:<span class="tnum">{{ filteredList.length }} / {{ activeList.length }}</span> 筆</span>
+          <span v-if="byAmount">依金額排序</span>
+          <UiAppButton v-if="filterActive" variant="link" size="sm" class="px-1" @click="clearFilters">清除篩選</UiAppButton>
         </p>
       </div>
 
-      <UiLoadingBlock v-if="summaryLoading" :rows="2" variant="plain" label="正在算這趟的花費" />
-
-      <template v-else>
-        <!-- 兩軌各自逐幣別列出。日幣台幣不會被加成一個數字。 -->
-        <div class="grid gap-4 sm:grid-cols-2 sm:gap-6">
-          <div v-for="track in trackSummaries" :key="track.kind">
-            <h3 class="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Icon :name="track.icon" size="13" />
-              {{ track.label }}
-            </h3>
-
-            <ul v-if="track.totals.length" class="flex flex-col gap-1">
-              <li
-                v-for="row in track.totals"
-                :key="row.currency"
-                class="flex flex-wrap items-baseline gap-x-2"
-              >
-                <UiMoney :minor="row.minor" :currency="row.currency" size="lg" />
-                <span class="text-[0.6875rem] text-muted-foreground">
-                  {{ CURRENCY_LABEL[row.currency] ?? row.currency }}
-                  · <span class="tnum">{{ row.count }}</span> 筆
-                </span>
-              </li>
-            </ul>
-            <p v-else class="text-2xl leading-tight font-semibold text-muted-foreground">—</p>
-
-            <p v-if="failed(track.kind)" class="mt-1 text-[0.6875rem] text-debit">載入失敗</p>
-            <p v-else class="mt-1 text-[0.6875rem] text-muted-foreground">{{ track.hint }}</p>
-          </div>
-        </div>
-
-        <!-- 每人合計:唯一會做跨幣別換算的地方,所以要標明是估算 -->
-        <UiDisclosure v-model:open="perMemberOpen" trigger-class="min-h-11" class="mt-4 border-t pt-2 -mb-2">
-          <template #trigger>
-            <Icon name="lucide:calculator" size="14" class="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span class="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-              <span class="text-xs font-medium">每人合計</span>
-              <span class="text-[0.6875rem] text-muted-foreground">換算{{ baseLabel }}·估算</span>
-            </span>
-          </template>
-          <template #meta>
-            <ScSkeleton v-if="balanceLoading" class="h-4 w-16" />
-            <span v-else-if="!balanceError" class="tnum text-sm font-medium text-foreground">
-              ≈ {{ formatMoney(tripTotalBase, baseCurrency) }}
-            </span>
-          </template>
-
-          <div class="pt-2 pb-2">
-            <UiNotice v-if="balanceError" variant="inline" tone="debit">
-              {{ balanceError }}
-              <template #action>
-                <UiAppButton variant="outline" size="sm" @click="retry()">重試</UiAppButton>
-              </template>
-            </UiNotice>
-
-            <UiLoadingBlock v-else-if="balanceLoading" :rows="3" variant="plain" label="正在算每人合計" />
-
-            <template v-else>
-              <p v-if="!memberStats.length" class="text-xs leading-relaxed text-muted-foreground">
-                還沒有成員,所以算不出每人合計。
-                <NuxtLink :to="`/t/${tripId}/members`" class="underline underline-offset-2">去新增成員</NuxtLink>
-              </p>
-
-              <ul v-else class="divide-y">
-                <UiStatRow v-for="row in memberStats" :key="row.id" as="li" class="min-h-11">
-                  <template #label>
-                    <span class="min-w-0">
-                      <span class="block truncate text-sm text-foreground">{{ row.name }}</span>
-                      <span class="block text-[0.6875rem] text-muted-foreground">
-                        共同 <span class="tnum">{{ formatMoney(row.sharedOwedBase, baseCurrency) }}</span>
-                        · 個人 <span class="tnum">{{ formatMoney(row.personalBase, baseCurrency) }}</span>
-                      </span>
-                    </span>
-                  </template>
-                  <UiMoney :minor="row.totalBase" :currency="baseCurrency" />
-                </UiStatRow>
-              </ul>
-
-              <UiNotice v-if="unconvertedCount" variant="inline" tone="warn" class="mt-2">
-                有 <span class="tnum">{{ unconvertedCount }}</span> 筆找不到匯率,沒有計入合計。
-              </UiNotice>
-
-              <p v-if="disclaimer" class="mt-2 text-[0.6875rem] leading-relaxed text-muted-foreground">
-                {{ disclaimer }}
-              </p>
-              <p v-if="rateAttribution" class="mt-1 text-[0.625rem] text-muted-foreground">
-                {{ rateAttribution }}
-              </p>
+      <div class="flex flex-col gap-3 lg:grid lg:flex-1 lg:grid-cols-2 lg:items-stretch lg:gap-5 xl:min-h-0 xl:grid-cols-3 xl:grid-rows-[minmax(0,1fr)]">
+        <!-- ═════════ 左:篩選、摘要 ═════════ -->
+        <div class="flex min-w-0 flex-col gap-3 lg:gap-5 xl:min-h-0">
+          <UiPanel v-if="isWide" title="篩選與排序">
+            <template v-if="filterActive" #action>
+              <UiAppButton variant="link" size="sm" class="px-0" @click="clearFilters">清除篩選</UiAppButton>
             </template>
-          </div>
-        </UiDisclosure>
-      </template>
-    </ScCard>
-
-    <!-- ═════════ 雙軌 Tab ═════════ -->
-    <ScTabs v-model="tab" class="gap-3">
-      <ScTabsList v-if="totalCount > 0" aria-label="帳本" class="w-full">
-        <ScTabsTrigger v-for="item in TABS" :key="item.kind" :value="item.kind">
-          <Icon :name="item.icon" size="15" class="shrink-0" />
-          <span>{{ item.label }}</span>
-          <ScBadge v-if="!failed(item.kind)" variant="neutral" class="tnum">{{ countOf(item.kind) }}</ScBadge>
-        </ScTabsTrigger>
-      </ScTabsList>
-
-      <!-- ═════════ 列表 ═════════ -->
-      <!-- key:Reka 的面板 id 只在掛載時算一次,換 Tab 要重掛,aria-controls 才指得到 -->
-      <ScTabsContent
-        :key="tab"
-        :value="tab"
-        :aria-label="tab === 'shared' ? '共同花費' : '個人花費'"
-        class="rounded-2xl focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <!-- 錯誤 -->
-        <UiNotice v-if="panelError" tone="debit">
-          {{ panelError }}
-          <template #action>
-            <UiAppButton size="sm" variant="outline" icon="lucide:rotate-cw" @click="retry()">
-              重新載入
-            </UiAppButton>
-          </template>
-        </UiNotice>
-
-        <!-- 載入中 -->
-        <UiLoadingBlock v-else-if="listLoading" :rows="5" label="正在載入花費" />
-
-        <!-- 整趟都還沒有資料 -->
-        <ScCard v-else-if="!totalCount">
-          <UiEmptyState
-            icon="lucide:receipt"
-            title="這趟還沒有任何花費"
-            description="在店門口付完錢就順手記一筆,回國才不用翻收據對帳。共同花費會自動分攤,個人花費只算你自己的。"
-          >
-            <UiAppButton :to="`/t/${tripId}/new`" icon="lucide:plus">記第一筆</UiAppButton>
-            <UiAppButton variant="ghost" :to="`/t/${tripId}/members`" icon="lucide:users">
-              先確認成員
-            </UiAppButton>
-          </UiEmptyState>
-        </ScCard>
-
-        <!-- 這一軌是空的,但另一軌有資料 -->
-        <ScCard v-else-if="!activeList.length">
-          <UiEmptyState
-            dense
-            :icon="tab === 'shared' ? 'lucide:users' : 'lucide:user'"
-            :title="tab === 'shared' ? '還沒有共同花費' : '還沒有個人花費'"
-            :description="tab === 'shared'
-              ? '住宿、交通、一起吃的那幾餐記在這裡,結算時會算出誰欠誰多少。'
-              : '自己買的伴手禮、扭蛋、咖啡記在這裡 —— 只算進你自己的統計,不會分給別人。'"
-          >
-            <UiAppButton variant="outline" :to="`/t/${tripId}/new`" icon="lucide:plus">記一筆</UiAppButton>
-          </UiEmptyState>
-        </ScCard>
-
-        <!-- 有資料:按日期分組,每天可收合 -->
-        <div v-else class="flex flex-col gap-3">
-          <!-- 換行時要留 gap-y:36px 膠囊 + 8px,兩排的 44px 點擊範圍才不會重疊 -->
-          <div class="flex flex-wrap items-center gap-2">
-            <UiAppSelect
-              v-model="filterDate" size="sm" aria-label="依日期篩選" placeholder="所有日期"
-              :options="[{ value: '', label: '所有日期' }, ...dateOptions]"
+            <UiSegmented v-model="tab" :options="tabOptions" aria-label="帳本" />
+            <ExpenseFilters
+              v-model:date="filterDate" v-model:payer="filterPayer"
+              v-model:category="filterCategory" v-model:sort="sortKey"
+              :dates="dateOptions" :payers="payerOptions" :categories="categoryOptions" :sorts="SORTS"
             />
-            <UiAppSelect
-              v-model="filterPayer" size="sm" aria-label="依付款人篩選"
-              :options="[{ value: '', label: tab === 'shared' ? '所有付款人' : '所有人' }, ...payerOptions]"
-            />
-            <UiAppSelect v-model="sortKey" size="sm" aria-label="排序方式" :options="SORTS" />
+          </UiPanel>
 
-            <UiAppButton v-if="filterActive" variant="plain" size="sm" icon="lucide:x" @click="clearFilters">
-              清除
-            </UiAppButton>
-
-            <span v-if="filterActive" class="text-[0.6875rem] text-muted-foreground">
-              {{ filteredList.length }} / {{ activeList.length }} 筆
-            </span>
-
-            <!-- 金額排序時是平鋪清單,沒有可收合的「天」 -->
-            <UiAppButton
-              v-if="!byAmount"
-              variant="plain" size="sm" class="ml-auto"
-              :icon="anyExpanded ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down'"
-              @click="toggleAll"
-            >
-              {{ anyExpanded ? '全部收合' : '全部展開' }}
-            </UiAppButton>
-          </div>
-
-          <!-- 篩到沒東西時要講清楚是篩選造成的,不要讓人以為資料不見了 -->
-          <ScCard v-if="!sortedList.length" class="px-4 py-8 text-center">
-            <p class="text-sm text-muted-foreground">這個條件下沒有支出。</p>
-            <UiAppButton variant="outline" size="sm" icon="lucide:x" class="mt-3" @click="clearFilters">
-              清除篩選
-            </UiAppButton>
-          </ScCard>
-
-          <!-- ── 金額排序:平鋪,按幣別分段 ── -->
-          <template v-else-if="byAmount">
-            <section v-for="group in amountGroups" :key="group.currency">
-              <h3 class="mb-1.5 flex items-baseline gap-2 pr-[calc(2.625rem+1px)] pl-1">
-                <span class="text-xs font-semibold">{{ CURRENCY_LABEL[group.currency] ?? group.currency }}</span>
-                <span class="text-[0.6875rem] text-muted-foreground">{{ group.items.length }} 筆</span>
-                <span class="flex-1" />
-                <span class="tnum text-[0.6875rem]">{{ formatMoney(group.minor, group.currency) }}</span>
-              </h3>
-              <ScCard as="ul" class="divide-y overflow-hidden">
-                <li v-for="expense in group.items" :key="expense.id">
-                  <ExpenseRow
-                    :expense="expense"
-                    :names="memberMap"
-                    :expanded="openId === expense.id"
-                    :detail-id="`detail-${expense.id}`"
-                    :round-seq="roundSeqOf(expense)"
-                    @toggle="toggle(expense.id)"
-                  />
-                  <Transition
-                    enter-active-class="transition duration-200 motion-reduce:transition-none"
-                    enter-from-class="-translate-y-1 opacity-0"
-                    leave-active-class="transition-opacity duration-100 motion-reduce:transition-none"
-                    leave-to-class="opacity-0"
-                  >
-                    <div v-if="openId === expense.id" :id="`detail-${expense.id}`">
-                      <ExpenseDetail
-                        :expense="expense"
-                        :names="memberMap"
-                        :base-currency="baseCurrency"
-                        :round-seq="roundSeqOf(expense)"
-                        :pot-id="pot?.id ?? null"
-                        @edit="askEdit(expense)"
-                        @delete="askDelete(expense)"
-                        @duplicate="askDuplicate(expense)"
-                      />
-                    </div>
-                  </Transition>
-                </li>
-              </ScCard>
-            </section>
-            <p class="px-1 text-[0.6875rem] leading-relaxed text-muted-foreground">
-              金額排序在同一幣別內進行 —— 日幣和台幣的數字沒有可比性,不會混在一起排。
-            </p>
-          </template>
-
-          <template v-else>
-            <!--
-              標頭的右側 padding 要讓當日總計對齊列裡的金額欄右緣:
-              列的 2.625rem + 卡片框線 1px,扣掉收合箭頭和它的間距 1.5rem。
-            -->
-            <section v-for="group in groups" :key="group.date">
-              <UiDisclosure
-                as="h3"
-                keep-mounted
-                :open="!isCollapsed(group.date)"
-                trigger-class="min-h-11 pl-1 pr-[calc(1.125rem+1px)]"
-                content-class="pt-1"
-                @update:open="toggleDay(group.date)"
-              >
-                <template #trigger>
-                  <span class="text-xs font-semibold">{{ group.label }}</span>
-                  <!-- 收合時要看得出「裡面還有東西」,不然會以為資料不見了 -->
-                  <ScBadge v-if="isCollapsed(group.date)" variant="neutral" class="tnum">{{ group.items.length }} 筆</ScBadge>
-                </template>
-                <template #meta>
-                  <span class="flex flex-wrap items-baseline justify-end gap-x-2 text-[0.6875rem]">
-                    <span v-for="row in group.totals" :key="row.currency" class="tnum">
-                      {{ formatMoney(row.minor, row.currency) }}
-                    </span>
-                  </span>
-                </template>
-
-                <ScCard as="ul" class="divide-y overflow-hidden">
-                  <li v-for="expense in group.items" :key="expense.id">
-                    <ExpenseRow
-                      :expense="expense"
-                      :names="memberMap"
-                      :expanded="openId === expense.id"
-                      :detail-id="`detail-${expense.id}`"
-                      :round-seq="roundSeqOf(expense)"
-                      @toggle="toggle(expense.id)"
-                    />
-                    <Transition
-                      enter-active-class="transition duration-200 motion-reduce:transition-none"
-                      enter-from-class="-translate-y-1 opacity-0"
-                      leave-active-class="transition-opacity duration-100 motion-reduce:transition-none"
-                      leave-to-class="opacity-0"
-                    >
-                      <div v-if="openId === expense.id" :id="`detail-${expense.id}`">
-                        <ExpenseDetail
-                          :expense="expense"
-                          :names="memberMap"
-                          :base-currency="baseCurrency"
-                          :round-seq="roundSeqOf(expense)"
-                          :pot-id="pot?.id ?? null"
-                          @edit="askEdit(expense)"
-                          @delete="askDelete(expense)"
-                          @duplicate="askDuplicate(expense)"
-                        />
-                      </div>
-                    </Transition>
-                  </li>
-                </ScCard>
-              </UiDisclosure>
-            </section>
-          </template>
-
-          <!-- 讓最後一列不要被右下角的浮動按鈕壓到 -->
-          <div class="h-14" aria-hidden="true" />
+          <ExpenseSummary
+            v-if="showSummary"
+            :class="isWide && 'flex-1 xl:min-h-40'" :scroll="hasDetailColumn"
+            :trip-id="tripId" :has-wallets="hasWallets" :collapsible="!isWide" :loading="summaryLoading" :total-count="totalCount"
+            :tracks="trackSummaries" :members="memberStats" :base-currency="baseCurrency"
+            :total-base="tripTotalBase" :unconverted="unconvertedCount"
+            :balance-loading="balanceLoading" :balance-error="balanceError"
+            :disclaimer="disclaimer" :attribution="rateAttribution"
+            @retry="retry()"
+          />
         </div>
-      </ScTabsContent>
-    </ScTabs>
 
-    <!-- ═════════ 浮動「記一筆」 ═════════ -->
-    <!-- 手機上疊在 tab bar 上方、拇指可及;md 以上落在右下角。AppToaster 依這個位置與高度避開它 -->
-    <UiAppButton
-      :to="`/t/${tripId}/new`"
-      icon="lucide:plus"
-      size="lg"
-      class="fixed right-4 bottom-[calc(56px+var(--safe-b)+0.875rem)] z-20 h-12 rounded-full px-4.5 shadow-lg md:right-6 md:bottom-6"
-    >
-      記一筆
-    </UiAppButton>
+        <!-- ═════════ 中:列表 ═════════ -->
+        <div class="flex min-w-0 flex-col gap-3 lg:gap-5 xl:min-h-0">
+          <UiNotice v-if="listNotice" tone="debit">
+            {{ listNotice }}
+            <template #action>
+              <UiAppButton size="sm" variant="outline" icon="lucide:rotate-cw" @click="retry()">
+                重新載入
+              </UiAppButton>
+            </template>
+          </UiNotice>
+
+          <section
+            class="flex min-w-0 flex-1 flex-col rounded-2xl border bg-card px-2 py-2 md:px-3.5 md:py-3 xl:min-h-0"
+            :aria-label="tab === 'all' ? '全部花費' : tab === 'shared' ? '共同花費' : '個人花費'"
+          >
+            <!-- min-h:沒有「全部收合」時標題也不上下跳,和左右欄對得齊 -->
+            <div class="flex min-h-11 min-w-0 items-center justify-between gap-3 px-2">
+              <h2 class="text-base font-bold">
+                {{ byAmount ? '依金額' : '依日期' }}
+                <span v-if="activeList.length || (!listLoading && !listError)" class="tnum ml-1 text-xs font-normal text-muted-foreground">{{ sortedList.length }} 筆</span>
+              </h2>
+              <!-- 金額排序時是平鋪清單,沒有可收合的「天」 -->
+              <UiAppButton
+                v-if="!byAmount && sortedList.length"
+                variant="plain" size="sm" class="min-h-11"
+                :icon="anyExpanded ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down'"
+                @click="toggleAll"
+              >
+                {{ anyExpanded ? '全部收合' : '全部展開' }}
+              </UiAppButton>
+            </div>
+
+            <div class="min-w-0 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain">
+              <p v-if="pendingNote" role="status" class="px-2 py-1.5 text-xs text-muted-foreground">{{ pendingNote }}</p>
+
+              <!-- 載入中、載入失敗都要排在空狀態前面:清單空著不代表沒有花費 -->
+              <UiLoadingBlock v-if="listLoading" :rows="5" variant="plain" label="正在載入花費" class="px-2 py-3" />
+
+              <div v-else-if="listError && !activeList.length" class="px-2 py-3">
+                <UiNotice tone="debit">
+                  {{ listError }}
+                  <template #action>
+                    <UiAppButton size="sm" variant="outline" icon="lucide:rotate-cw" @click="retry()">
+                      重新載入
+                    </UiAppButton>
+                  </template>
+                </UiNotice>
+              </div>
+
+              <!-- 這一軌是空的,但另一軌有資料 -->
+              <UiEmptyState
+                v-else-if="!activeList.length"
+                dense
+                :icon="tab === 'personal' ? 'lucide:user' : 'lucide:users'"
+                :title="tab === 'personal' ? '還沒有個人花費' : '還沒有共同花費'"
+                :description="tab === 'personal'
+                  ? '自己買的伴手禮、扭蛋、咖啡記在這裡 —— 只算進付款人自己的統計,不會分給別人。'
+                  : '住宿、交通、一起吃的那幾餐記在這裡,結算時會算出誰欠誰多少。'"
+              >
+                <UiAppButton variant="outline" :to="`/t/${tripId}/new`" icon="lucide:plus">記一筆</UiAppButton>
+              </UiEmptyState>
+
+              <!-- 篩到沒東西時要講清楚是篩選造成的,不要讓人以為資料不見了 -->
+              <div v-else-if="!sortedList.length" class="px-4 py-8 text-center">
+                <p class="text-sm text-muted-foreground">這個條件下沒有支出。</p>
+                <UiAppButton variant="outline" size="sm" icon="lucide:x" class="mt-3" @click="clearFilters">
+                  清除篩選
+                </UiAppButton>
+              </div>
+
+              <!-- ── 金額排序:平鋪,按幣別分段 ── -->
+              <template v-else-if="byAmount">
+                <section v-for="group in amountGroups" :key="group.currency">
+                  <h3 class="flex flex-wrap items-baseline gap-x-2 border-b px-2 pt-3 pb-1.5">
+                    <span class="text-xs font-bold">{{ CURRENCY_LABEL[group.currency] ?? group.currency }}</span>
+                    <span class="text-xs text-muted-foreground">{{ group.items.length }} 筆</span>
+                    <span class="tnum ml-auto text-xs text-muted-foreground">{{ formatMoney(group.minor, group.currency) }}</span>
+                  </h3>
+                  <ul class="divide-y">
+                    <li v-for="expense in group.items" :key="expense.id" class="py-0.5">
+                      <ExpenseRow
+                        :expense="expense" :names="memberMap"
+                        :selected="hasDetailColumn && selected?.id === expense.id"
+                        :round-seq="roundSeqOf(expense)"
+                        @open="openDetail(expense)"
+                      />
+                    </li>
+                  </ul>
+                </section>
+                <p class="px-2 pt-2 pb-1 text-xs leading-relaxed text-muted-foreground">
+                  金額排序在同一幣別內進行 —— 日幣和台幣的數字沒有可比性,不會混在一起排。
+                </p>
+              </template>
+
+              <template v-else>
+                <section v-for="group in groups" :key="group.date">
+                  <UiDisclosure
+                    as="h3"
+                    keep-mounted
+                    :open="!isCollapsed(group.date)"
+                    trigger-class="min-h-11 px-2 border-b rounded-none [&>span:first-child]:min-w-min [&>span:first-child]:flex-wrap [&>span:nth-child(2)]:min-w-min [&>span:nth-child(2)]:shrink"
+                    @update:open="toggleDay(group.date)"
+                  >
+                    <template #trigger>
+                      <span class="text-xs font-bold whitespace-nowrap">{{ group.label }}</span>
+                      <!-- 收合時要看得出「裡面還有東西」,不然會以為資料不見了 -->
+                      <ScBadge v-if="isCollapsed(group.date)" variant="neutral" class="tnum">{{ group.items.length }} 筆</ScBadge>
+                    </template>
+                    <template #meta>
+                      <span class="flex flex-wrap items-baseline justify-end gap-x-2 text-xs">
+                        <span v-for="row in group.totals" :key="row.currency" class="tnum whitespace-nowrap">
+                          {{ formatMoney(row.minor, row.currency) }}
+                        </span>
+                      </span>
+                    </template>
+
+                    <ul class="divide-y">
+                      <li v-for="expense in group.items" :key="expense.id" class="py-0.5">
+                        <ExpenseRow
+                          :expense="expense" :names="memberMap"
+                          :selected="hasDetailColumn && selected?.id === expense.id"
+                          :round-seq="roundSeqOf(expense)"
+                          @open="openDetail(expense)"
+                        />
+                      </li>
+                    </ul>
+                  </UiDisclosure>
+                </section>
+              </template>
+            </div>
+          </section>
+        </div>
+
+        <!-- ═════════ 右:明細(xl)═════════ -->
+        <div v-if="hasDetailColumn" class="flex min-h-0 min-w-0 flex-col">
+          <section class="flex min-h-0 flex-1 flex-col rounded-2xl border bg-card" aria-label="支出明細">
+            <template v-if="selected">
+              <h2 class="shrink-0 px-5.5 pt-5 pb-2 text-base leading-snug font-bold break-words">
+                {{ selected.description || '未填說明' }}
+              </h2>
+              <!-- key:換一筆時從頂端看起;tabindex 讓鍵盤也捲得動 -->
+              <div
+                :key="selected.id" tabindex="0"
+                class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5.5 pb-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+              >
+                <ExpenseDetail
+                  :expense="selected" :names="memberMap" :base-currency="baseCurrency"
+                  :round-seq="roundSeqOf(selected)" :pot-id="pot?.id ?? null"
+                />
+              </div>
+              <div class="shrink-0 border-t px-5.5 py-4">
+                <ExpenseActions
+                  :locked="!!selected.settlement_round_id"
+                  @edit="askEdit(selected)" @delete="askDelete(selected)" @duplicate="askDuplicate(selected)"
+                />
+              </div>
+            </template>
+            <p v-else class="m-auto px-5.5 py-8 text-sm text-muted-foreground">
+              {{ listLoading ? '正在載入花費' : '沒有可以看的支出' }}
+            </p>
+          </section>
+        </div>
+      </div>
+    </template>
+
+    <!-- ═════════ 明細面板(沒有第三欄時)═════════ -->
+    <UiAppSheet v-model:open="detailOpen" :title="detailTarget?.description || '未填說明'">
+      <ExpenseDetail
+        v-if="detailTarget"
+        :expense="detailTarget" :names="memberMap" :base-currency="baseCurrency"
+        :round-seq="roundSeqOf(detailTarget)" :pot-id="pot?.id ?? null"
+      />
+      <template v-if="detailTarget" #footer>
+        <ExpenseActions
+          :locked="!!detailTarget.settlement_round_id"
+          @edit="askEdit(detailTarget)" @delete="askDelete(detailTarget)" @duplicate="askDuplicate(detailTarget)"
+        />
+      </template>
+    </UiAppSheet>
+
+    <!-- ═════════ 篩選面板(手機 / 窄畫面)═════════ -->
+    <UiAppSheet v-model:open="filterSheetOpen" title="篩選與排序">
+      <ExpenseFilters
+        v-model:date="filterDate" v-model:payer="filterPayer"
+        v-model:category="filterCategory" v-model:sort="sortKey"
+        :dates="dateOptions" :payers="payerOptions" :categories="categoryOptions" :sorts="SORTS"
+      />
+      <template #footer>
+        <UiAppButton variant="outline" block :disabled="!filterActive" @click="clearFilters">清除篩選</UiAppButton>
+        <UiAppButton block @click="filterSheetOpen = false">看 {{ sortedList.length }} 筆</UiAppButton>
+      </template>
+    </UiAppSheet>
 
     <!-- ═════════ 編輯 / 複製支出 ═════════ -->
     <UiAppSheet

@@ -14,10 +14,10 @@ import { formatMoney } from '~~/shared/money';
  *
  * ⚠️ 這份清單的範圍是「還沒列入任何結算回合的支出」,而轉帳金額的範圍是
  * 整趟到現在的淨額 —— 兩個範圍刻意不同(理由見 server/utils/ledger.ts)。
- * 所以文案絕對不要暗示「這份清單的金額 = 下面那些轉帳」,那是不同的東西。
+ * 所以文案絕對不要暗示「這份清單的金額 = 那些轉帳」,那是不同的東西。
  *
  * 刻意只吃 names(Map)而不自己打 API:轉 id → 名字是 useTrip 的責任,
- * 這樣預覽面板和結算歷史可以共用同一個元件。
+ * 這樣結算前的明細和結算歷史可以共用同一個元件。
  */
 
 /** 付款 / 分攤的一條。shared/types 的 Expense 直接餵進來就相容。 */
@@ -184,7 +184,7 @@ const showTotal = computed(() => groups.value.length > 1);
 
           <!-- 誰付的錢 -->
           <p class="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
-            <Icon name="lucide:wallet" size="12" class="mt-1 shrink-0" aria-hidden="true" />
+            <Icon name="lucide:wallet" size="0.75rem" class="mt-1 shrink-0" aria-hidden="true" />
             <span class="w-14 shrink-0">誰付的</span>
             <span class="flex min-w-0 flex-wrap gap-1">
               <template v-if="row.payers.length">
@@ -193,10 +193,10 @@ const showTotal = computed(() => groups.value.length > 1);
                   :key="c.key"
                   as="span"
                   variant="neutral"
-                  class="max-w-full shrink flex-wrap whitespace-normal"
+                  class="max-w-full shrink flex-wrap rounded-lg whitespace-normal"
                 >
                   <Icon v-if="c.isPot" name="lucide:piggy-bank" aria-hidden="true" />
-                  <span class="min-w-0 break-all">{{ c.name }}</span>
+                  <span class="min-w-0 wrap-anywhere">{{ c.name }}</span>
                   <!-- 單一付款人且付全額:金額就是上面那個,不必再寫 -->
                   <span v-if="!row.singlePayer" class="tnum font-normal text-muted-foreground">{{ formatMoney(c.minor, currency) }}</span>
                 </ScBadge>
@@ -207,7 +207,7 @@ const showTotal = computed(() => groups.value.length > 1);
 
           <!-- 誰欠多少(分攤)。和付款人是兩組不同的人,所以分兩行列 -->
           <p class="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
-            <Icon name="lucide:users" size="12" class="mt-1 shrink-0" aria-hidden="true" />
+            <Icon name="lucide:users" size="0.75rem" class="mt-1 shrink-0" aria-hidden="true" />
             <span class="w-14 shrink-0">誰要分攤</span>
             <span class="flex min-w-0 flex-wrap gap-1">
               <ScBadge
@@ -215,10 +215,10 @@ const showTotal = computed(() => groups.value.length > 1);
                 :key="c.key"
                 as="span"
                 variant="neutral"
-                class="max-w-full shrink flex-wrap whitespace-normal"
+                class="max-w-full shrink flex-wrap rounded-lg whitespace-normal"
               >
                 <Icon v-if="c.isPot" name="lucide:piggy-bank" aria-hidden="true" />
-                <span class="min-w-0 break-all">{{ c.name }}</span>
+                <span class="min-w-0 wrap-anywhere">{{ c.name }}</span>
                 <span class="tnum font-normal text-muted-foreground">{{ formatMoney(c.minor, currency) }}</span>
               </ScBadge>
               <ScBadge v-if="!row.shares.length" as="span" variant="warn">沒有分攤紀錄</ScBadge>
